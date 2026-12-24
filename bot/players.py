@@ -1,10 +1,11 @@
-"""The player Reel: this week's goals, assists and clean sheets, and who they moved up.
+"""The player Reel, and slides to go with it: this week's goals, assists and clean sheets, and who they moved up.
 
 Runs once a week. The data service only gives totals for today, so each run saves them to compare with next time:
 `python -m bot.players build`, then `publish`. `check` shows what the data plan includes.
 """
 import argparse
 import json
+import os
 import shutil
 import sys
 from collections import Counter
@@ -14,11 +15,12 @@ from pathlib import Path
 
 import requests
 
-from . import clubs, config, data, instagram, ready, standings, video
+from . import cards, clubs, config, data, gameweek, instagram, ready, standings, video
 from .cards import font, text_fit
 from .standings import NotReady
 from .video import H, INK, LEFT, RIGHT, TOP, W, WHITE, ease, shirt, smooth
 
+SLIDES = "gameweek.json"  # the record of the slides
 LIMIT = 500  # players to ask for; more than ever score in a season
 
 
@@ -87,19 +89,27 @@ def season_of(matches):
     return next((m["season"]["id"] for m in matches if m.get("season")), None)
 
 
-def make_boards(matches, now, saved, day):
-    """(boards, games) for everything played after the saved totals, up to `day`."""
+def goals_by_club(games):
+    count = Counter()
+    for game in games:
+        for club, goals_for, _ in game.sides():
+            count[club] += goals_for
+    return count
+
+
+def compare(matches, now, saved, day):
+    """({title: entries}, matches) for everything played after the saved totals, up to `day`."""
     since = date.fromisoformat(saved["date"])
     if saved["season"] != season_of(matches):  # a new season, so everyone started from nothing
         saved = {"all": True, "assists": True, "players": {}}
     played = sorted((m for m in matches if m["status"] in ready.PLAYED), key=lambda m: m["utcDate"])
     earlier = [standings.as_game(m) for m in played if ready.local(m).date() <= since]
-    games = [standings.as_game(m) for m in played if since < ready.local(m).date() <= day]
+    recent = [m for m in played if since < ready.local(m).date() <= day]
+    games = [standings.as_game(m) for m in recent]
 
-    scored, results = Counter(), {}
+    scored, results = goals_by_club(games), {}
     for game in games:
-        for club, goals_for, _ in game.sides():
-            scored[club] += goals_for
+        for club in (game.home, game.away):
             results.setdefault(club, []).append("{} {}-{} {}".format(game.home, *game.goals, game.away))
 
     def latest(club):
@@ -128,12 +138,16 @@ def make_boards(matches, now, saved, day):
         for club in count:
             yield Entry(club, club, kept[0][club], kept[1][club], f"{count[club]} games", latest(club))
 
-    boards = [make_board("Most goals", entries(2))]
+    lists = {"Most goals": list(entries(2))}
     if now["assists"] and saved["assists"]:
-        boards.append(make_board("Most assists", entries(3)))
+        lists["Most assists"] = list(entries(3))
     # By club, because the data doesn't say which goalkeeper played
-    boards.append(make_board("Clean sheets", clean_sheets()))
-    return [b for b in boards if b], games
+    lists["Clean sheets"] = list(clean_sheets())
+    return lists, recent
+
+
+def make_boards(lists):
+    return [b for b in (make_board(title, entries) for title, entries in lists.items()) if b]
 
 
 class PlayerReel(video.Video):
@@ -261,7 +275,8 @@ def check(args):
 
 def build(args):
     folder, day = Path(args.out), ready.reel_day()
-    for old in ("players.json", "players.mp4", ready.COUNTS):  # never publish what an earlier build left behind
+    # Never publish what an earlier build left behind
+    for old in ("players.json", "players.mp4", SLIDES, ready.COUNTS):
         (folder / old).unlink(missing_ok=True)
     client = data.Client()
     matches = client.get("matches")["matches"]  # the whole season
@@ -280,27 +295,68 @@ def build(args):
     if waiting < config.PLAYERS_MIN_GAMES:
         print(f"{waiting} games since the last totals, so there is no player Reel")
         return
-    boards, games = make_boards(matches, now, saved, day)
+    lists, recent = compare(matches, now, saved, day)
+    build_reel(lists, recent, saved, day, folder)
+    build_slides(lists, recent, day, folder)
+    (folder / ready.COUNTS).write_text(totals)
+
+
+def build_reel(lists, recent, saved, day, folder):
+    boards = make_boards(lists)
     if not any(b.title != "Clean sheets" for b in boards):
         raise NotReady("there are too few leaders to show")
-    recent = date.fromisoformat(saved["date"]) >= day - timedelta(days=7)
-    reel = PlayerReel(boards, f"{day.day} {day:%B %Y}", "this week's games" if recent else "the latest games")
+    this_week = date.fromisoformat(saved["date"]) >= day - timedelta(days=7)
+    reel = PlayerReel(boards, f"{day.day} {day:%B %Y}", "this week's games" if this_week else "the latest games")
     folder.mkdir(parents=True, exist_ok=True)
     reel.save(folder / "players.mp4")
     (folder / "players.json").write_text(json.dumps({
-        "date": str(day), "caption": make_caption(reel), "games": [g.id for g in games],
+        "date": str(day), "caption": make_caption(reel), "games": [m["id"] for m in recent],
         "cover": round(reel.cover * 1000), "media_id": None}, indent=2, ensure_ascii=False))
-    (folder / ready.COUNTS).write_text(totals)
     print(f"Built a {reel.length:.0f}-second Reel: {', '.join(b.title for b in boards)}")
+
+
+def build_slides(lists, recent, day, folder):
+    """Saved as posts/<date>/gameweek/ inside `folder`, ready to be copied into the repository."""
+    try:
+        found = gameweek.added(lists, goals_by_club(map(standings.as_game, recent)))
+    except NotReady as reason:  # the Reel only needs the leaders, so it can still go out
+        print(f"No slides this week: {reason}")
+        return
+    note = gameweek.period(recent)
+    place = Path("posts") / str(day) / "gameweek"
+    names = gameweek.render(found, note, folder / place)
+    (folder / SLIDES).write_text(json.dumps({
+        "date": str(day), "caption": gameweek.make_caption(found, note),
+        "images": [str(place / n) for n in names] + [cards.FOLLOW], "media_id": None}, indent=2, ensure_ascii=False))
+    print(f"Built {len(names)} slides: {', '.join(gameweek.TITLES[title] for title in found)}")
+
+
+def publish_slides(args):
+    file = Path(args.out) / SLIDES
+    if not file.exists():
+        return
+    post = json.loads(file.read_text())
+    kept = Path(args.posts) / post["date"] / SLIDES
+    if kept.exists():
+        print("Slides already published")
+        return
+    if not args.image_base:
+        raise instagram.InstagramError("--image-base is needed, as Instagram fetches the slides from the web")
+    urls = [f"{args.image_base.rstrip('/')}/{name}" for name in post["images"]]
+    post["media_id"] = instagram.Instagram(os.environ["INSTAGRAM_TOKEN"]).publish(urls, post["caption"], ai=False)
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text(json.dumps(post, indent=2, ensure_ascii=False))
+    print(f"Published slides {post['media_id']}")
 
 
 def publish(args):
     video.publish(args.out, args.posts, "players.json", "players.mp4")
+    publish_slides(args)
     totals = Path(args.out) / ready.COUNTS
-    if totals.exists():  # only once the Reel is out, so nothing is skipped if that failed
+    if totals.exists():  # only once everything is out, so nothing is skipped if that failed
         Path(args.posts).mkdir(parents=True, exist_ok=True)
         shutil.copy(totals, Path(args.posts) / ready.COUNTS)
-        print("Saved today's totals for the next Reel")
+        print("Saved today's totals for next time")
 
 
 def main():
@@ -308,6 +364,7 @@ def main():
     parser.add_argument("command", choices=("check", "build", "publish"))
     parser.add_argument("--out", default="build", help="where the video goes; never committed")
     parser.add_argument("--posts", default="posts", help="where published Reels and the last totals are kept")
+    parser.add_argument("--image-base", help="public URL of the repository's files, to publish the slides from")
     args = parser.parse_args()
     if args.command == "publish":
         return publish(args)

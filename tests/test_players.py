@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from bot import clubs, config, instagram, players, ready
+from bot import config, gameweek, instagram, players, ready, standings
 from bot.players import Entry
 from bot.standings import NotReady
 from test_reel import CLUBS, match
@@ -40,9 +40,13 @@ def saved(reply=None):
     return json.loads(json.dumps({"date": str(LAST), "season": None, **players.read_scorers(reply or before(), season()[:10])}))
 
 
-def boards(now=None, was=None, matches=None):
+def compare(now=None, was=None, matches=None):
     matches = matches or season()
-    return {b.title: b for b in players.make_boards(matches, players.read_scorers(now or after(), matches), was or saved(), DAY)[0]}
+    return players.compare(matches, players.read_scorers(now or after(), matches), was or saved(), DAY)
+
+
+def boards(now=None, was=None, matches=None):
+    return {b.title: b for b in players.make_boards(compare(now, was, matches)[0])}
 
 
 def entry(name, before, added=0, club="Arsenal"):
@@ -116,9 +120,9 @@ def test_list_cut_short_by_the_data_plan():
 def test_new_season_starts_from_nothing():
     old = {**saved(), "season": 1}
     matches = [{**m, "season": {"id": 2}} for m in season()[10:]]
-    found, _ = players.make_boards(matches, players.read_scorers(scorers(*[(n, n * 2, 2, 0) for n in range(10)], *[
+    found, _ = players.compare(matches, players.read_scorers(scorers(*[(n, n * 2, 2, 0) for n in range(10)], *[
         (100 + n, n * 2 + 1, 1, 0) for n in range(10)]), matches), old, DAY)
-    assert found == []  # nobody was on a list before, so there is nothing to compare
+    assert players.make_boards(found) == []  # nobody was on a list before, so there is nothing to compare
 
 
 def test_every_moment_can_be_drawn():
@@ -168,11 +172,19 @@ def test_first_run_saves_totals_then_the_next_posts(tmp_path, monkeypatch):
     monkeypatch.setattr(players.PlayerReel, "save", lambda self, path: path.write_bytes(b"video"))
     monkeypatch.setattr(ready, "reel_day", lambda now=None: today[0])
     monkeypatch.setattr(instagram.Instagram, "publish_reel", lambda self, *a: sent.append(a) or "99")
+    slides, down = [], [True]
+
+    def post_slides(self, urls, caption, ai):
+        if down[0]:
+            raise instagram.InstagramError("slides")
+        slides.append((urls, caption, ai))
+        return "88"
+    monkeypatch.setattr(instagram.Instagram, "publish", post_slides)
     monkeypatch.setenv("INSTAGRAM_TOKEN", "t")
     out, posts = tmp_path / "build", tmp_path / "posts"
 
     def run(command):
-        monkeypatch.setattr("sys.argv", ["players", command, "--out", str(out), "--posts", str(posts)])
+        monkeypatch.setattr("sys.argv", ["players", command, "--out", str(out), "--posts", str(posts), "--image-base", "https://x/sha/"])
         players.main()
 
     def kept():
@@ -191,13 +203,56 @@ def test_first_run_saves_totals_then_the_next_posts(tmp_path, monkeypatch):
         run("publish")
     assert kept() == str(LAST)  # a failed post doesn't lose the week
     monkeypatch.setattr(instagram.Instagram, "publish_reel", lambda self, *a: sent.append(a) or "99")
+    with pytest.raises(instagram.InstagramError, match="slides"):
+        run("publish")
+    assert kept() == str(LAST) and len(sent) == 1  # the Reel went out, and the slides are tried again
+    down[0] = False
     run("publish")
     run("publish")
+    urls, caption, ai = slides[0]
+    assert len(slides) == 1 and not ai and caption.startswith("Premier League gameweek round-up: 27 Dec\n")
+    assert urls == [f"https://x/sha/posts/2026-12-28/gameweek/0{n}.jpg" for n in range(2)] + ["https://x/sha/assets/follow.jpg"]
+    assert all((out / u.split("sha/")[1]).exists() for u in urls[:-1])
     record = json.loads((posts / str(DAY) / "players.json").read_text())
     assert len(sent) == 1 and record["media_id"] == "99" and len(record["games"]) == 10 and kept() == str(DAY)
     run("build")
-    assert not list(out.iterdir())  # nothing new, and nothing old left to publish
+    assert [f.name for f in out.iterdir()] == ["posts"]  # nothing new, and nothing old left to publish
 
     replies["matches"] = {"matches": season() + [match(41, "2026-12-29", *PAIRS[1], 0, 0, "IN_PLAY")]}
     with pytest.raises(SystemExit, match="started today"):
         run("build")
+
+
+def test_gameweek_lists_everyone_who_gained():
+    lists, recent = compare()
+    found = gameweek.added(lists, players.goals_by_club(map(standings.as_game, recent)))
+    assert len(found["Most goals"]) == 20 and len(found["Most assists"]) == 10 and "Clean sheets" not in found
+    assert [e.added for e in found["Most goals"]] == [2] * 10 + [1] * 10
+    assert sum(e.added for e in found["Most goals"]) == 30
+
+
+def test_gameweek_refuses_figures_that_cannot_be_right():
+    twice = {"Most goals": [entry("A", 0, 2), entry("B", 0, 1)]}
+    with pytest.raises(NotReady, match="Arsenal"):
+        gameweek.added(twice, {"Arsenal": 2})
+    assert gameweek.added(twice, {"Arsenal": 3})
+    unknown = Entry("C", "Arsenal", 0, 1, "", "", guessed=True)
+    with pytest.raises(NotReady, match="too few players"):
+        gameweek.added({"Most goals": [unknown]}, {"Arsenal": 3})
+
+
+def test_gameweek_dates():
+    def at(day, number=17):
+        return {"utcDate": f"{day}T15:00:00Z", "matchday": number}
+    assert gameweek.period([at("2026-12-28"), at("2026-12-26")]) == "Gameweek 17, 26 to 28 Dec"
+    assert gameweek.period([at("2026-12-30"), at("2027-01-01", 18)]) == "30 Dec to 1 Jan"
+    assert gameweek.period([at("2026-12-30")]) == "Gameweek 17, 30 Dec"
+
+
+@pytest.mark.parametrize("count, pages", [(1, 1), (7, 1), (8, 1), (26, 1), (27, 2), (60, 3)])
+def test_gameweek_slides_hold_any_number_of_names(tmp_path, count, pages):
+    rows = [entry(f"Konstantinos Tzolakis-Longname {n}", 0, 1 + n % 3, CLUBS[n % 20]) for n in range(count)]
+    names = gameweek.render({"Most goals": rows}, "Gameweek 17, 26 to 28 Dec", tmp_path)
+    assert len(names) == pages and all((tmp_path / n).stat().st_size > 20000 for n in names)
+    caption = gameweek.make_caption({"Most goals": rows}, "26 to 28 Dec")
+    assert len(caption) < 2200 and len(caption.split("\n")[-1].split()) <= config.MAX_HASHTAGS

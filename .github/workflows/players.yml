@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false  # only the step that saves to the repository gets write access
+          persist-credentials: false  # only the steps that save to the repository get write access
       - name: Is there anything to do?
         id: ready
         run: |
@@ -48,7 +48,7 @@ jobs:
         run: python -m bot.players build
         env:
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
-      - name: Keep the video to look at
+      - name: Keep the video and slides to look at
         if: steps.ready.outputs.go == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -56,11 +56,24 @@ jobs:
           path: build/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Publish to Instagram
+      - name: Put the slides online for Instagram to fetch
         # Scheduled runs only get this far when the AUTOPLAYERS variable is "on"
+        id: push
         if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOPLAYERS == 'on') || inputs.publish)
-        run: python -m bot.players publish
         env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p posts && if [ -d build/posts ]; then cp -R build/posts/. posts/; fi
+          git add posts
+          git diff --cached --quiet || { git commit -m "Add gameweek slides" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Publish to Instagram
+        if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOPLAYERS == 'on') || inputs.publish)
+        run: python -m bot.players publish --image-base "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SHA"
+        env:
+          SHA: ${{ steps.push.outputs.sha }}
           INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
       - name: Save the record and totals
         env:
@@ -70,4 +83,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p posts && git add posts
-          git diff --cached --quiet || { git commit -m "Record player Reel" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
+          git diff --cached --quiet || { git commit -m "Record player posts" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
