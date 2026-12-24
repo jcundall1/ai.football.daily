@@ -6,13 +6,14 @@ import json
 import os
 import sys
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import config
 
 PLAYED = ("FINISHED", "AWARDED")
+COUNTS = "player-totals.json"  # in posts/: everyone's totals when the last player Reel went out
 OVER = PLAYED + ("POSTPONED", "CANCELLED", "SUSPENDED")
 
 
@@ -34,8 +35,10 @@ def unfinished(matches, now):
 
 
 def fetch(now, token, back=0):
-    first, last = now.date() - timedelta(days=back), now.date() + timedelta(days=1)
-    url = f"{config.DATA_URL}/competitions/PL/matches?dateFrom={first}&dateTo={last}"
+    """Matches from `back` days ago to tomorrow, or the whole season if `back` is None."""
+    url = f"{config.DATA_URL}/competitions/PL/matches"
+    if back is not None:
+        url += f"?dateFrom={now.date() - timedelta(days=back)}&dateTo={now.date() + timedelta(days=1)}"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Auth-Token": token}), timeout=30) as reply:
         return json.load(reply)["matches"]
 
@@ -92,10 +95,33 @@ def decide_reel(now, posts, publishing, token, fetch=fetch):
     return count >= config.REEL_MIN_GAMES, f"{count} new games"
 
 
+def games_since(matches, saved, day):
+    """How many games were played after the date of the saved totals, up to `day`."""
+    return sum(m["status"] in PLAYED and date.fromisoformat(saved) < local(m).date() <= day for m in matches)
+
+
+def decide_players(now, posts, publishing, token, fetch=fetch):
+    """(go, reason)"""
+    if not publishing or not token:
+        return False, "AUTOPLAYERS is not on" if token else "no football-data.org key"
+    file = Path(posts) / COUNTS
+    if not file.exists():
+        return True, "saving the first totals"
+    try:
+        matches = fetch(now, token, back=None)
+    except (OSError, ValueError, KeyError) as err:
+        return False, f"football-data.org failed ({type(err).__name__}), so trying again later"
+    count = games_since(matches, json.loads(file.read_text())["date"], reel_day(now))
+    return count >= config.PLAYERS_MIN_GAMES, f"{count} games since the last player Reel"
+
+
 if __name__ == "__main__":
     key = os.environ.get("FOOTBALL_DATA_TOKEN")
+    clock = datetime.now(ZoneInfo(config.TIMEZONE))
     if sys.argv[1:] == ["reel"]:
-        go, reason = decide_reel(datetime.now(ZoneInfo(config.TIMEZONE)), "posts", os.environ.get("AUTOREEL") == "on", key)
+        go, reason = decide_reel(clock, "posts", os.environ.get("AUTOREEL") == "on", key)
+    elif sys.argv[1:] == ["players"]:
+        go, reason = decide_players(clock, "posts", os.environ.get("AUTOPLAYERS") == "on", key)
     else:
         go, reason = decide(today(), "posts", os.environ.get("AUTOPOST") == "on", key)
     print(f"{'Going ahead' if go else 'Nothing to do yet'}: {reason}", file=sys.stderr)
