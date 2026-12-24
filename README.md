@@ -11,6 +11,7 @@ After the day's last match, the bot collects the latest data, draws a set of sli
 - **League table:** the latest standings
 - **Fixtures:** the next day's matches, with UK kick-off times and TV channels
 - **News:** short summaries, only on days with no match data
+- **Table Reel:** the morning after, a short video that adds each result to the league table and shows who moved
 
 ## How it works
 

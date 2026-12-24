@@ -12,7 +12,8 @@ class InstagramError(RuntimeError):
 
 
 class Instagram:
-    def __init__(self, token, base=None, poll_seconds=15):
+    def __init__(self, token, base=None, poll_seconds=15, upload=None):
+        self.upload = upload or config.UPLOAD_URL
         self.token, self.base, self.poll = token, base or config.GRAPH_URL, poll_seconds
 
     def call(self, method, path, **params):
@@ -58,6 +59,25 @@ class Instagram:
             if (post.get("caption") or "").split("\n")[0] == caption.split("\n")[0]:
                 return post["id"]
         return None
+
+    def publish_reel(self, video, caption, cover):
+        """Sends a video file straight to Instagram. `cover` is the moment used as its cover, in milliseconds."""
+        user = self.account()["id"]
+        existing = self.find_recent(user, caption)
+        if existing:
+            return existing
+        reel = self.call("POST", f"{user}/media", media_type="REELS", upload_type="resumable", caption=caption,
+                         share_to_feed="true", thumb_offset=cover)["id"]
+        content = video.read_bytes()
+        try:
+            reply = requests.post(f"{self.upload}/{reel}", data=content, timeout=300, headers={
+                "Authorization": f"OAuth {self.token}", "offset": "0", "file_size": str(len(content))})
+        except requests.RequestException as err:
+            raise InstagramError(f"video upload: no valid reply ({type(err).__name__})") from None
+        if not reply.ok:
+            raise InstagramError(f"video upload was refused ({reply.status_code}): {reply.text[:300]}")
+        self.wait(reel)
+        return self.call("POST", f"{user}/media_publish", creation_id=reel)["id"]
 
     def publish(self, image_urls, caption, ai=True):
         user = self.account()["id"]

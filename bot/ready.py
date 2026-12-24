@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 
 from . import config
 
-OVER = ("FINISHED", "AWARDED", "POSTPONED", "CANCELLED", "SUSPENDED")
+PLAYED = ("FINISHED", "AWARDED")
+OVER = PLAYED + ("POSTPONED", "CANCELLED", "SUSPENDED")
 
 
 def today(now=None):
@@ -32,8 +33,9 @@ def unfinished(matches, now):
     return [m for m in matches if local(m).date() == now.date() and m["status"] not in OVER]
 
 
-def fetch(now, token):
-    url = f"{config.DATA_URL}/competitions/PL/matches?dateFrom={now.date()}&dateTo={now.date() + timedelta(days=1)}"
+def fetch(now, token, back=0):
+    first, last = now.date() - timedelta(days=back), now.date() + timedelta(days=1)
+    url = f"{config.DATA_URL}/competitions/PL/matches?dateFrom={first}&dateTo={last}"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Auth-Token": token}), timeout=30) as reply:
         return json.load(reply)["matches"]
 
@@ -57,7 +59,44 @@ def decide(now, posts, publishing, token, fetch=fetch):
     return (False, f"{len(left)} of today's matches not finished") if left else (True, "no matches left today")
 
 
+def reel_day(now=None):
+    """The table Reel goes out the morning after, so it covers yesterday."""
+    return (now or datetime.now(ZoneInfo(config.TIMEZONE))).date() - timedelta(days=1)
+
+
+def shown(posts):
+    """Matches that a published table Reel has already covered."""
+    return {game for file in Path(posts).glob("*/reel.json") for game in json.loads(file.read_text())["games"]}
+
+
+def new_games(matches, day, already):
+    """Ids of games from the three days up to `day` that no Reel has shown. None if nobody played on `day` itself."""
+    played = [(local(m).date(), m["id"]) for m in matches if m["status"] in PLAYED]
+    if day not in (when for when, _ in played):
+        return []
+    return [id for when, id in played if day - timedelta(days=2) <= when <= day and id not in already]
+
+
+def decide_reel(now, posts, publishing, token, fetch=fetch):
+    """(go, reason)"""
+    if not publishing or not token:
+        return False, "AUTOREEL is not on" if token else "no football-data.org key"
+    day = reel_day(now)
+    if (Path(posts) / str(day) / "reel.json").exists():
+        return False, "this Reel is already published"
+    try:
+        matches = fetch(now - timedelta(days=1), token, back=2)
+    except (OSError, ValueError, KeyError) as err:
+        return False, f"football-data.org failed ({type(err).__name__}), so trying again later"
+    count = len(new_games(matches, day, shown(posts)))
+    return count >= config.REEL_MIN_GAMES, f"{count} new games"
+
+
 if __name__ == "__main__":
-    go, reason = decide(today(), "posts", os.environ.get("AUTOPOST") == "on", os.environ.get("FOOTBALL_DATA_TOKEN"))
+    key = os.environ.get("FOOTBALL_DATA_TOKEN")
+    if sys.argv[1:] == ["reel"]:
+        go, reason = decide_reel(datetime.now(ZoneInfo(config.TIMEZONE)), "posts", os.environ.get("AUTOREEL") == "on", key)
+    else:
+        go, reason = decide(today(), "posts", os.environ.get("AUTOPOST") == "on", key)
     print(f"{'Going ahead' if go else 'Nothing to do yet'}: {reason}", file=sys.stderr)
     print(f"go={str(go).lower()}")

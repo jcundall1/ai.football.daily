@@ -1,0 +1,4 @@
+# What the table Reel needs on your own computer. GitHub installs the exact versions in requirements-reel.lock instead.
+requests>=2.32
+pillow>=11.3
+imageio-ffmpeg>=0.6
