@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "source": "BBC Sport",
+      "title": "Alysson double helps 10-man Villa beat Chelsea to extend unbeaten run",
+      "text": "",
+      "link": "https://www.bbc.co.uk/sport/football/videos/cxj05vve9lr1o",
+      "published": "2026-12-21T22:52:40+00:00"
+    },
+    {
+      "id": 18,
+      "source": "Sky Sports",
+      "title": "Ten-man Villa earn win at Chelsea as two-goal hero Alysson escapes red",
+      "text": "",
+      "link": "https://www.skysports.com/football/chelsea-vs-aston-villa/report/559598",
+      "published": "2026-12-21T22:00:00+00:00"
+    }
+  ],
+  "stories": [
+    {
+      "headline": "Ten-man Aston Villa win 2-0 at Chelsea",
+      "summary": "Alysson got both goals at Stamford Bridge. Joao Gomes was sent off, while a red card shown to Alysson was overturned. Villa are now unbeaten in 12 league games.",
+      "category": "Result",
+      "source_ids": [
+        1,
+        18
+      ]
+    }
+  ]
+}

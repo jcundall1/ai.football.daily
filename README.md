@@ -1,0 +1,46 @@
+# AI Football Daily
+
+An automated Instagram account for Premier League results, tables and fixtures:
+[@ai.football.daily](https://www.instagram.com/ai.football.daily/).
+
+After the day's last match, the bot collects the latest data, draws a set of slides and publishes them as a carousel.
+
+## What it posts
+
+- **Results:** the day's scores, with the standout match on the cover
+- **League table:** the latest standings
+- **Fixtures:** the next day's matches, with UK kick-off times and TV channels
+- **News:** short summaries, only on days with no match data
+
+## How it works
+
+1. **Schedule:** GitHub Actions checks through the evening and goes ahead once the day's matches have finished.
+2. **Data:** scores, standings and fixtures come from [football-data.org](https://www.football-data.org). TV channels are
+   worked out from the league's published broadcast agreements.
+3. **Design:** Python and Pillow draw the slides, using ready-made artwork for each club's 2026/27 kits. The kit shown
+   for a match is an estimate based on avoiding colour clashes.
+4. **Publishing:** the carousel is posted through Instagram's official API and recorded so that it isn't posted twice.
+
+## Use of AI
+
+Match posts don't use generative AI: the figures go straight from the data to the slides.
+
+News summaries are written with Claude and say so in the caption. Each fact must be reported by at least two
+publishers. Automated checks and a second AI review then remove stories that are unconfirmed, unsupported or too close
+to a source's wording. If nothing passes, nothing is posted. These checks reduce mistakes but can't rule them out.
+
+## Project structure
+
+| Path | Purpose |
+|---|---|
+| `bot/` | Data collection, slide design, news checks and publishing |
+| `assets/` | Fonts and ready-made artwork |
+| `posts/` | Published slides and their records |
+| `tests/` | Automated tests |
+| `.github/workflows/` | The daily schedule |
+
+## Credits
+
+Football data provided by the Football-Data.org API. Slides are set in Roboto ([licence](assets/Roboto-LICENSE.txt)).
+
+This is an independent project, not affiliated with or endorsed by the Premier League, its clubs or any broadcaster.

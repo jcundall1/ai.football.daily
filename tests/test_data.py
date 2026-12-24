@@ -1,0 +1,377 @@
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from bot import cards, clubs, config, data
+from bot.__main__ import make_caption
+
+NOW = datetime(2026, 12, 26, 18, 23, tzinfo=ZoneInfo("Europe/London"))
+
+
+def match(id, when, status="FINISHED", home=2, away=1):
+    return {"id": id, "utcDate": when, "status": status, "homeTeam": {"name": f"Home {id} FC", "shortName": f"Home {id}"},
+            "awayTeam": {"name": f"Away {id} FC", "shortName": None}, "score": {"fullTime": {"home": home, "away": away}}}
+
+
+STANDINGS = [{"type": "TOTAL", "table": [
+    {"position": n, "team": {"name": "Wolverhampton Wanderers Football Club"}, "playedGames": 17, "goalDifference": 10 - n,
+     "points": 40 - n} for n in range(1, 21)]}]
+
+
+def test_results_table_and_fixtures():
+    matches = [match(1, "2026-12-26T15:00:00Z"), match(2, "2026-12-25T20:00:00Z", home=0, away=0),
+               match(3, "2026-12-24T20:00:00Z"),  # too old
+               match(4, "2026-12-26T17:30:00Z", "IN_PLAY"), match(5, "2026-12-27T14:00:00Z", "TIMED"),
+               match(6, "2026-12-27T15:00:00Z", "POSTPONED"), match(7, "2026-12-28T15:00:00Z", "TIMED")]
+    results, table, fixtures = data.make_boards(matches, STANDINGS, set(), NOW)
+    assert results.rows == [("Home 2", "0-0", "Away 2 FC"), ("Home 1", "2-1", "Away 1 FC")]
+    assert table.rows[0][2:] == ("17", "+9", "39") and table.rows[19][3] == "-10" and table.rows[9][3] == "0"
+    assert fixtures.rows == [("Home 5", "14:00", "Away 5 FC")] and fixtures.headline == "Sunday's fixtures"
+
+
+def test_results_are_not_repeated():
+    assert data.make_boards([match(1, "2026-12-26T15:00:00Z")], STANDINGS, {"match:1"}, NOW) == []
+
+
+def test_kick_offs_use_british_summer_time():
+    now = datetime(2027, 4, 9, 19, 23, tzinfo=ZoneInfo("Europe/London"))
+    board, = data.make_boards([match(1, "2027-04-10T14:00:00Z", "TIMED")], [], set(), now)
+    assert board.rows[0][1] == "15:00"
+
+
+def test_no_token_or_failure_falls_back(monkeypatch):
+    monkeypatch.delenv("FOOTBALL_DATA_TOKEN", raising=False)
+    assert data.collect(set(), NOW) == []
+    monkeypatch.setenv("FOOTBALL_DATA_TOKEN", "x")
+    monkeypatch.setattr(config, "DATA_URL", "http://127.0.0.1:9")
+    assert data.collect(set(), NOW) == []
+
+
+def test_slides_and_caption(tmp_path):
+    boards = data.make_boards([match(n, "2026-12-26T15:00:00Z") for n in range(10)], STANDINGS, set(), NOW)
+    assert len(cards.render(boards, "26 December 2026", tmp_path)) == 4
+    caption = make_caption(boards, "26 December 2026")
+    assert "Football-Data" not in caption and "AI" not in caption
+
+
+class Reply:
+    def __init__(self, status=200, **headers):
+        self.status_code, self.headers = status, {k.replace("_", "-"): v for k, v in headers.items()}
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise data.requests.HTTPError(str(self.status_code))
+
+    def json(self):
+        return {"ok": True}
+
+
+def run(monkeypatch, replies, requests_to_make):
+    """Returns the waits made and how many replies were used."""
+    monkeypatch.setenv("FOOTBALL_DATA_TOKEN", "x")
+    queue, waits = list(replies), []
+    monkeypatch.setattr(data.requests, "get", lambda *a, **k: queue.pop(0))
+    client = data.Client(sleep=waits.append)
+    for _ in range(requests_to_make):
+        client.get("matches")
+    return waits, len(replies) - len(queue)
+
+
+def test_no_wait_while_requests_remain(monkeypatch):
+    plenty = Reply(X_Requests_Available="9", X_RequestCounter_Reset="60")
+    assert run(monkeypatch, [plenty, plenty], 2) == ([], 2)
+
+
+@pytest.mark.parametrize("header", ["X_Requests_Available", "X_RequestsAvailable"])
+def test_waits_for_reset_when_requests_run_out(monkeypatch, header):
+    assert run(monkeypatch, [Reply(**{header: "0"}, X_RequestCounter_Reset="23"), Reply()], 2) == ([24], 2)
+
+
+def test_retries_after_429_then_gives_up(monkeypatch):
+    limited = Reply(429, X_RequestCounter_Reset="10")
+    assert run(monkeypatch, [limited, Reply()], 1) == ([11], 2)
+    with pytest.raises(data.requests.HTTPError):
+        run(monkeypatch, [limited] * 3, 1)
+
+
+def test_does_not_wait_for_hours(monkeypatch):
+    with pytest.raises(ValueError, match="resets in"):
+        run(monkeypatch, [Reply(429, X_RequestCounter_Reset="86400")], 1)
+
+
+def results(*rows):
+    return data.Board("Results", "Latest results", "", list(rows), [])
+
+
+def test_cover_picks_the_biggest_result():
+    assert cards.ranked_matches([results(("Leeds", "1-0", "Hull"), ("Brighton", "4-0", "Ipswich"))])[0][0] == "Brighton"
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Manchester United FC", "Man United"), ("Man City", "Man City"), ("Nottingham", "Nott'm Forest"),
+    ("Tottenham", "Spurs"), ("Brighton Hove", "Brighton"), ("New Town FC", "New Town FC")])
+def test_club_names(name, expected):
+    assert clubs.find(name).name == expected
+
+
+EVERY = [club for _, club in clubs.CLUBS]
+
+
+def test_every_kit_is_listed_and_readable():
+    assert len(EVERY) == 20
+    for club in EVERY:
+        for kit in (club.home, club.away, club.third):
+            assert clubs.contrast(kit.main, kit.ink) >= 3, (club.name, kit)
+
+
+def test_no_fixture_clashes():
+    for home in EVERY:
+        for away in EVERY:
+            if home is not away:
+                # A few striped shirts leave no perfect option, but the choice must still be easy to tell apart
+                assert clubs.difference(*clubs.kits(home, away)) >= 85, (home.name, away.name)
+
+
+def test_visitors_change_only_when_they_clash(monkeypatch):
+    arsenal, united, chelsea = (clubs.find(n) for n in ("Arsenal", "Man United", "Chelsea"))
+    assert clubs.kits(arsenal, chelsea) == (arsenal.home, chelsea.home)
+    assert clubs.kits(arsenal, united) == (arsenal.home, united.away)
+    monkeypatch.setitem(clubs.WORN, ("Arsenal", "Man United"), ("home", "third"))
+    assert clubs.kits(arsenal, united) == (arsenal.home, united.third)
+
+
+def test_full_news_day_with_long_headlines_fits(tmp_path):
+    from bot.write import Story
+    story = Story(headline="Wolverhampton Wanderers appoint former Bournemouth manager on long contract",
+                  summary="Wolverhampton Wanderers have confirmed the appointment today. " * 4,
+                  category="Manager", source_ids=[1, 2])
+    assert len(cards.render([story] * 5, "24 December 2026", tmp_path)) == 7
+
+
+def evening(hour, minute=23, day=26):
+    return datetime(2026, 12, day, hour, minute, tzinfo=ZoneInfo("Europe/London"))
+
+
+@pytest.fixture
+def bot(monkeypatch, tmp_path):
+    """Runs the real build and publish commands against pretend services."""
+    import json
+    from types import SimpleNamespace
+    from bot import __main__ as main
+    state = SimpleNamespace(status="FINISHED", down=False, posted=[], digests=0, matches=True)
+    monkeypatch.setenv("FOOTBALL_DATA_TOKEN", "x")
+    monkeypatch.setenv("INSTAGRAM_TOKEN", "x")
+
+    def get(self, path, **params):
+        if state.down:
+            raise data.requests.ConnectionError("down")
+        if path == "standings":
+            return {"standings": []}
+        return {"matches": [{"id": 1, "utcDate": "2026-12-26T20:00:00Z", "status": state.status,
+                             "homeTeam": {"name": "Newcastle"}, "awayTeam": {"name": "Man City"},
+                             "score": {"fullTime": {"home": 2, "away": 1}}}] if state.matches else []}
+
+    def digest(items, now):
+        state.digests += 1
+        return [], []
+
+    class Insta:
+        def __init__(self, token): pass
+
+        def publish(self, urls, caption, ai):
+            state.posted.append(caption)
+            state.urls = urls
+            return "99"
+    monkeypatch.setattr(data.Client, "get", get)
+    monkeypatch.setattr(main.news, "collect", lambda used: ["item"])
+    monkeypatch.setattr(main.write, "todays_digest", digest)
+    monkeypatch.setattr(main.instagram, "Instagram", Insta)
+    real_today = main.today
+
+    def run(now, scheduled=True, publish=True):
+        monkeypatch.setattr(main, "today", lambda: real_today(now))
+        flags = ["--scheduled"] if scheduled else []
+        for command in [["build"] + flags] + ([["publish", "--image-base", "http://x"] + flags] if publish else []):
+            monkeypatch.setattr("sys.argv", ["bot"] + command + ["--out", str(tmp_path)])
+            main.main()
+        return len(state.posted)
+    state.run = run
+    state.saved = lambda day="2026-12-26": json.loads((tmp_path / day / "post.json").read_text())
+    return state
+
+
+def test_posts_once_after_the_last_match(bot):
+    bot.status = "IN_PLAY"
+    assert bot.run(evening(18)) == bot.run(evening(21, 53)) == 0
+    bot.status = "FINISHED"
+    assert bot.run(evening(22)) == bot.run(evening(22, 53)) == bot.run(evening(23)) == 1
+
+
+def test_outage_waits_then_falls_back_to_news(bot):
+    bot.down = True
+    bot.run(evening(18))
+    assert bot.digests == 0
+    bot.run(evening(23))
+    assert bot.digests == 1
+
+
+def test_quiet_day_asks_claude_only_once(bot):
+    bot.matches = False
+    assert bot.run(evening(18)) == bot.run(evening(18, 53)) == bot.run(evening(23)) == 0
+    assert bot.digests == 1
+
+
+def test_run_after_midnight_belongs_to_the_evening_before(bot):
+    assert bot.run(evening(0, 20, day=27)) == 1
+    assert bot.saved()["media_id"] == "99"
+
+
+def test_test_build_is_never_posted_by_the_schedule(bot):
+    bot.run(evening(12), scheduled=False, publish=False)
+    assert bot.saved()["scheduled"] is False
+    bot.status = "IN_PLAY"
+    assert bot.run(evening(18)) == 0
+    bot.status = "FINISHED"
+    assert bot.run(evening(22)) == 1
+    assert "Newcastle 2-1 Man City" in bot.posted[0]
+    assert bot.urls[0].endswith("/2026-12-26/00.jpg") and bot.urls[-1] == "http://x/assets/follow.jpg"
+
+
+def test_single_match_post_skips_the_results_list(tmp_path):
+    assert cards.render([results(("Leeds", "1-0", "Hull"))], "x", tmp_path) == ["00.jpg", cards.FOLLOW]
+
+
+def test_ready_made_images_match_the_current_colours():
+    """If this fails, run `python -m bot artwork`."""
+    from PIL import Image, ImageChops
+    from bot import artwork
+    images = artwork.everything()
+    assert len(images) == 66
+    assert {f"kits/{f.name}" for f in (cards.ASSETS / "kits").glob("*.png")} == {n for n in images if "/" in n}
+    for name, image in images.items():
+        saved = Image.open(cards.ASSETS / name).convert(image.mode)
+        spread = ImageChops.difference(saved, image).getextrema()
+        assert max(high for _, high in (spread if isinstance(spread[0], tuple) else [spread])) < 60, name
+
+
+def test_scheduled_runs_stop_early(tmp_path):
+    import json
+    from bot import ready
+    playing = [{"utcDate": "2026-12-26T20:00:00Z", "status": "IN_PLAY"}]
+    done = [{"utcDate": "2026-12-26T20:00:00Z", "status": "FINISHED"}]
+
+    def go(hour, matches, publishing=True):
+        def fetch(now, token):
+            if matches is None:
+                raise OSError("down")
+            return matches
+        return ready.decide(evening(hour), tmp_path, publishing, "x", fetch)[0]
+    assert [go(18, playing), go(22, done), go(23, playing), go(18, []), go(18, None), go(23, None)] == [
+        False, True, True, True, False, True]
+    folder = tmp_path / "2026-12-26"
+    folder.mkdir()
+    for post, publishing, expected in [
+            ({"images": ["00.jpg"], "scheduled": True, "media_id": None}, True, True),  # publishing failed, so retry
+            ({"images": ["00.jpg"], "scheduled": True, "media_id": None}, False, False),
+            ({"images": [], "scheduled": True, "media_id": None}, True, False),
+            ({"images": ["00.jpg"], "scheduled": True, "media_id": "9"}, True, False),
+            ({"images": ["00.jpg"], "scheduled": False, "media_id": None}, True, True)]:  # only a test build
+        (folder / "post.json").write_text(json.dumps(post))
+        assert go(22, done, publishing) is expected
+
+
+# Published UK listings for December 2026 and January 2027: date, home, away, kick-off, broadcaster
+LISTINGS = """12-01 Coventry Ipswich 20:00 Sky|12-02 Chelsea Palace 19:30 Sky|12-02 Newcastle Man_United 20:15 Sky
+12-03 Spurs Fulham 20:00 Sky|12-05 Chelsea Liverpool 12:30 TNT|12-05 Nott Brighton 17:30 Sky|12-05 Brentford Man_City 20:00 Sky
+12-06 Everton Fulham 14:00 Sky|12-06 Newcastle Sunderland 14:00 Sky|12-06 Spurs Arsenal 16:30 Sky|12-12 Man_City Chelsea 17:30 Sky
+12-13 Arsenal Bournemouth 14:00 Sky|12-13 Coventry Villa 16:30 Sky|12-13 Palace Man_United 19:00 TNT|12-14 Hull Spurs 20:00 Sky
+12-19 Brentford Newcastle 12:30 TNT|12-19 Liverpool Spurs 17:30 Sky|12-20 Arsenal Man_United 16:30 Sky|12-21 Chelsea Villa 20:00 Sky
+12-26 Villa Leeds 12:30 TNT|12-26 Everton Sunderland 15:00 None|12-26 Hull Liverpool 17:30 Sky|12-26 Newcastle Man_City 20:00 Sky
+12-27 Coventry Chelsea 14:00 Sky|12-27 Man_United Nott 16:30 Sky|12-27 Palace Arsenal 19:00 Sky|01-16 Coventry Everton 12:30 TNT
+01-16 Villa Man_United 17:30 Sky|01-17 Spurs Leeds 16:30 Sky|01-18 Brentford Brighton 20:00 Sky|01-23 Arsenal Newcastle 17:30 Sky
+01-23 Brighton Man_City 20:00 TNT|01-24 Man_United Liverpool 16:30 Sky|01-25 Leeds Chelsea 20:00 Sky|01-30 Liverpool Everton 12:30 TNT
+01-30 Chelsea Nott 17:30 Sky|01-31 Man_City Arsenal 16:30 Sky|02-01 Brentford Man_United 20:00 Sky"""
+
+
+def listed():
+    for n, line in enumerate(LISTINGS.replace("\n", "|").split("|")):
+        day, home, away, kick_off, shown = line.split()
+        year = 2026 if day.startswith("12") else 2027
+        yield {"id": n, "utcDate": f"{year}-{day}T{kick_off}:00Z", "status": "TIMED", "shown": shown,
+               "homeTeam": {"name": home.replace("_", " ")}, "awayTeam": {"name": away.replace("_", " ")}}
+
+
+def test_channels_match_the_published_listings():
+    from bot import tv
+    names = {"Sky": tv.SKY, "TNT": tv.TNT, "None": tv.NONE}
+    matches = list(listed())
+    assert len(matches) == 38
+    for m in matches:
+        assert tv.channel(m, matches) == names[m["shown"]], m
+
+
+def test_no_channel_is_claimed_when_unsure(monkeypatch):
+    from bot import tv
+    matches = [m for m in listed() if m["utcDate"][:10] in ("2027-01-23", "2027-01-24", "2027-01-25")]
+    monkeypatch.setattr(tv, "TNT_PICKS", set())
+    assert {tv.channel(m, matches) for m in matches} == {""}
+    rearranged = {**matches[0], "utcDate": "2027-04-14T19:00:00Z"}
+    assert tv.channel(rearranged, [rearranged]) == ""
+    assert tv.channel({**matches[0], "status": "SCHEDULED"}, matches) == ""
+
+
+def test_fixture_slides_carry_channels():
+    boards = data.make_boards(list(listed()), [], set(), evening(18, day=25))
+    assert boards[0].category == "Fixtures"
+    assert boards[0].channels == ["TNT Sports", "Not live on TV", "Sky Sports", "Sky Sports"]
+
+
+def test_earlier_date_posts_that_days_results_without_claude(bot, tmp_path, monkeypatch):
+    from bot import __main__ as main
+    monkeypatch.setattr(main, "today", lambda: evening(21, day=28))
+    flags = ["--out", str(tmp_path), "--date", "2026-12-26"]
+    for command in (["build"], ["publish", "--image-base", "http://x"]):
+        monkeypatch.setattr("sys.argv", ["bot"] + command + flags)
+        main.main()
+    assert "26 December 2026" in bot.posted[0] and "/2026-12-26/00.jpg" in bot.urls[0]
+    bot.matches = False
+    monkeypatch.setattr("sys.argv", ["bot", "build", "--out", str(tmp_path), "--date", "2026-12-20"])
+    main.main()
+    assert bot.digests == 0 and not (tmp_path / "2026-12-20").exists()
+    monkeypatch.setattr("sys.argv", ["bot", "build", "--date", "2026-12-28"])
+    with pytest.raises(SystemExit):
+        main.main()
+
+
+def test_caption_names_clubs_scores_and_channels():
+    boards = [results(("Leeds United", "1-0", "Hull City"), ("Brighton Hove", "4-0", "Ipswich Town"), ("Arsenal", "3-2", "Man United")),
+              data.Board("Fixtures", "Sunday's fixtures", "", [("Fulham", "15:00", "Everton")], [], ["Not live on TV"])]
+    lines = make_caption(boards, "26 December 2026").split("\n")
+    assert lines[:2] == ["Premier League results, 26 December 2026", "Leeds 1-0 Hull City"]
+    assert "15:00 Fulham v Everton (not live on TV)" in lines
+    assert lines[-1] == "#PremierLeague #BHAFC #ITFC #Arsenal #MUFC"
+
+
+def test_fixtures_only_caption():
+    board = data.Board("Fixtures", "Saturday's fixtures", "", [("Aston Villa", "12:30", "Leeds United")], [], ["TNT Sports"])
+    caption = make_caption([board], "25 December 2026")
+    assert caption.startswith("Premier League fixtures, 25 December 2026\nSaturday's fixtures (UK times)\n12:30 Aston Villa v Leeds (TNT Sports)")
+
+
+def test_every_club_has_a_hashtag():
+    assert set(clubs.TAGS) == {club.name for club in EVERY}
+    assert clubs.mentioned("Spurs sell striker as Manchester United wait") == ["Spurs", "Man United"]
+
+
+def test_used_stories_are_recorded_without_links(monkeypatch):
+    from types import SimpleNamespace
+    from bot import config, news
+    feed = b"""<rss><channel><item><title>Villa win</title><link>https://x.test/a?b=1</link>
+    <pubDate>Sat, 26 Dec 2026 18:00:00 GMT</pubDate></item></channel></rss>"""
+    monkeypatch.setattr(config, "FEEDS", {"X": "http://x"})
+    monkeypatch.setattr(news.requests, "get", lambda *a, **k: SimpleNamespace(content=feed, raise_for_status=lambda: None))
+    now = datetime(2026, 12, 26, 20, tzinfo=timezone.utc)
+    [item] = news.collect(now=now)
+    assert item.key.startswith("news:") and "x.test" not in item.key
+    assert news.collect({item.key}, now) == []

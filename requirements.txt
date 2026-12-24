@@ -1,0 +1,5 @@
+# For your own computer. GitHub installs the exact versions in requirements.lock instead.
+anthropic>=0.125
+requests>=2.32
+pillow>=11.3
+pydantic>=2.13

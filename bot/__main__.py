@@ -1,0 +1,169 @@
+"""Commands: build, check, publish and artwork."""
+import argparse
+import json
+import os
+import sys
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from . import artwork, cards, clubs, config, data, instagram, news, tv, write
+from .ready import today
+
+
+def past_day(text):
+    """An earlier date for a manual test, as the end of that day."""
+    day = datetime.strptime(text, "%Y-%m-%d").replace(hour=23, minute=59, tzinfo=ZoneInfo(config.TIMEZONE))
+    if day.date() >= today().date():
+        raise argparse.ArgumentTypeError("the date must be before today")
+    return day
+
+
+def uses_data(stories):
+    return isinstance(stories[0], data.Board)
+
+
+def make_caption(stories, date_label):
+    """The first line must differ every day: it's how a re-run recognises a post that already went out."""
+    if uses_data(stories):
+        lines, featured = match_lines(stories, date_label)
+    else:
+        lines = [f"Premier League news, {date_label}", *(s.headline for s in stories), "", "Summaries written with AI."]
+        featured = clubs.mentioned(" ".join(s.headline for s in stories))
+    tags = config.HASHTAGS + [clubs.TAGS[name] for name in dict.fromkeys(featured) if name in clubs.TAGS]
+    return "\n".join(lines + ["", " ".join(tags[:config.MAX_HASHTAGS])])
+
+
+def match_lines(boards, date_label):
+    """Every score and fixture by club name, so that search and fans can find them."""
+    def name(team):
+        return clubs.find(team).name
+    kinds = {b.category: b for b in boards}
+    results, fixtures = kinds.get("Results"), kinds.get("Fixtures")
+    lines = [f"Premier League {'results' if results else 'fixtures'}, {date_label}"]
+    if results:
+        lines += [f"{name(home)} {score} {name(away)}" for home, score, away in results.rows]
+    if fixtures:
+        lines += ["", f"{fixtures.headline} (UK times)"] if results else [f"{fixtures.headline} (UK times)"]
+        for (home, kick_off, away), channel in zip(fixtures.rows, fixtures.channels or [""] * len(fixtures.rows)):
+            shown = channel[0].lower() + channel[1:] if channel == tv.NONE else channel
+            lines.append(f"{kick_off} {name(home)} v {name(away)}" + (f" ({shown})" if shown else ""))
+    lines += ["", "Who impressed you most?" if results else "Which game are you looking forward to?"]
+    return lines, [name(team) for home, _, away in cards.ranked_matches(boards) for team in (home, away)]
+
+
+def recent_links(posts, limit=4):
+    """What the last few published posts covered. Test builds don't count, as nobody saw them."""
+    saved = [json.loads(file.read_text()) for file in sorted(posts.glob("*/post.json"))]
+    return {link for post in [p for p in saved if p["media_id"]][-limit:] for link in post["links"]}
+
+
+def build(args):
+    now = args.date or today()
+    folder = Path(args.out) / now.strftime("%Y-%m-%d")
+    file = folder / "post.json"
+    if file.exists() and not args.force:
+        post = json.loads(file.read_text())
+        # A scheduled run replaces a test build, which may hold old scores, but never its own finished one
+        if post["media_id"] or (args.scheduled and post.get("scheduled")):
+            print(f"{folder.name} is already done")
+            return
+    if args.stories:  # offline preview from a saved file, no API key needed
+        saved = json.loads(Path(args.stories).read_text())
+        items = [news.Item(**i) for i in saved["items"]]
+        stories = [write.Story(**s) for s in saved["stories"]]
+    else:
+        used = recent_links(Path(args.out))
+        items, stories = [], data.collect(used, now, wait=args.scheduled and now.hour < config.LAST_CALL)
+        if not stories and args.date:
+            print("No match data for that date")
+        elif not stories:
+            print("No match data to post, so using news")
+            items, stories = write.todays_digest(news.collect(used), now)
+    if len(stories) < config.MIN_STORIES:
+        print(f"Only {len(stories)} verified stories, so there is no post today")
+        if args.scheduled:  # recorded so that tonight's later runs don't pay to look again
+            folder.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"images": [], "links": [], "scheduled": True, "media_id": None}, indent=2))
+        return
+    by_id = {i.id: i for i in items}
+    date_label = f"{now.day} {now:%B %Y}"
+    images = cards.render(stories, date_label, folder)
+    file.write_text(json.dumps({
+        "caption": make_caption(stories, date_label),
+        "images": images,
+        "links": sorted({i for s in stories for i in s.ids} if uses_data(stories)
+                        else {by_id[i].key for s in stories for i in s.source_ids}),
+        "stories": [asdict(s) if uses_data(stories) else s.model_dump() for s in stories],
+        "ai": not uses_data(stories),
+        "scheduled": args.scheduled,
+        "media_id": None,
+    }, indent=2, ensure_ascii=False))
+    print(f"Built {len(images)} slides in {folder}")
+
+
+def publish(args):
+    folder = Path(args.out) / (args.date or today()).strftime("%Y-%m-%d")
+    file = folder / "post.json"
+    post = json.loads(file.read_text()) if file.exists() else {}
+    if not post.get("images"):
+        print("Nothing to publish yet")
+        return
+    if args.scheduled and not post.get("scheduled"):
+        print("Only a test build exists, so waiting for the scheduled one")
+        return
+    if post["media_id"]:
+        print("Already published")
+        return
+    base = args.image_base.rstrip("/")
+    urls = [f"{base}/{name}" if "/" in name else f"{base}/{Path(args.out).name}/{folder.name}/{name}"
+            for name in post["images"]]
+    post["media_id"] = instagram.Instagram(os.environ["INSTAGRAM_TOKEN"]).publish(urls, post["caption"], ai=post["ai"])
+    file.write_text(json.dumps(post, indent=2, ensure_ascii=False))
+    print(f"Published {post['media_id']}")
+
+
+def check(args):
+    token = os.environ.get("INSTAGRAM_TOKEN")
+    if not token:
+        print("INSTAGRAM_TOKEN is not set yet, so the Instagram check was skipped")
+        return
+    print(f"Token works for @{instagram.Instagram(token).account()['username']}")
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="bot")
+    commands = parser.add_subparsers(dest="command", required=True)
+    b = commands.add_parser("build", help="collect news and draw today's carousel; posts nothing")
+    b.add_argument("--out", default="preview")
+    b.add_argument("--stories", help="use saved stories instead of calling Claude")
+    b.add_argument("--force", action="store_true", help="rebuild even if today exists")
+    b.add_argument("--scheduled", action="store_true", help="wait for today's matches to finish")
+    p = commands.add_parser("publish", help="post today's carousel to Instagram")
+    p.add_argument("--out", default="posts")
+    p.add_argument("--scheduled", action="store_true", help="never post a test build")
+    for command in (b, p):
+        command.add_argument("--date", type=past_day, help="an earlier day (YYYY-MM-DD), to test with its results")
+    p.add_argument("--image-base", required=True, help="public URL of the repository's files")
+    commands.add_parser("artwork", help="remake the kits, backgrounds and follow slide in assets/")
+    commands.add_parser("check", help="test the Instagram token; posts nothing")
+    args = parser.parse_args()
+    if args.command == "build":
+        try:
+            build(args)
+        except data.NotYet as reason:
+            print(f"Not posting yet: {reason}")
+    elif args.command == "publish":
+        publish(args)
+    elif args.command == "artwork":
+        artwork.make()
+    else:
+        check(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except instagram.InstagramError as err:
+        sys.exit(f"Instagram error: {err}")

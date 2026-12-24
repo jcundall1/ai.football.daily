@@ -1,0 +1,234 @@
+import json
+import threading
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import anthropic
+import pytest
+from PIL import Image
+
+from bot import cards, instagram, news, write
+from bot.__main__ import make_caption
+
+
+@pytest.fixture
+def server():
+    """A local stand-in for a web API. Tests set server.respond."""
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def handle_any(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            url = urlparse(self.path)
+            form = {k: v[0] for k, v in parse_qs(url.query or raw).items()}
+            calls.append((self.command, url.path, form, raw, self.headers))
+            status, body = httpd.respond(self.command, url.path, form, raw)
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        do_GET = do_POST = handle_any
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    httpd.calls, httpd.url = calls, f"http://127.0.0.1:{httpd.server_port}"
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield httpd
+    httpd.shutdown()
+
+
+def item(id=1, title="Ten-man Villa win 2-0 at Chelsea", text="Alysson scored twice on Monday.", source="BBC Sport"):
+    return news.Item(id, source, title, text, f"https://example.test/{id}", "")
+
+
+def story(**changes):
+    return write.Story(**{"headline": "Villa beat Chelsea 2-0", "summary": "Alysson got both goals.",
+                          "category": "Result", "source_ids": [1, 2], **changes})
+
+
+def two(text="Alysson scored twice on Monday.", other="Chelsea lost 2-0 to 10-man Villa."):
+    return {1: item(text=text), 2: item(2, text=other, source="Sky Sports")}
+
+
+def test_feed_drops_old_and_non_news_items():
+    def entry(title, date):
+        return f"<item><title>{title}</title><link>https://x.test/a?utm=1</link><pubDate>{date}</pubDate></item>"
+    xml = "<rss><channel>" + entry("Villa win", "Mon, 21 Dec 2026 22:00:00 GMT") \
+        + entry("Old", "Mon, 07 Dec 2026 22:00:00 GMT") \
+        + entry("Football Weekly podcast", "Mon, 21 Dec 2026 22:00:00 GMT") + "</channel></rss>"
+    found = news.parse_feed("BBC Sport", xml.encode(), datetime(2026, 12, 21, tzinfo=timezone.utc))
+    assert [(i.title, i.link) for i in found] == [("Villa win", "https://x.test/a")]
+
+
+@pytest.mark.parametrize("changes, reason", [
+    ({}, None),
+    ({"summary": "Alysson scored 2 goals for the 10 men."}, None),  # digits match number words
+    ({"headline": "Villa beat Chelsea 3-0"}, "numbers"),
+    ({"source_ids": [9]}, "source"),
+    ({"source_ids": []}, "source"),
+    ({"headline": "Villa could sign a striker"}, "not a confirmed fact"),
+    ({"headline": "Villa win in May"}, None),  # the month, not a hedge
+    ({"source_ids": [1]}, "only reported by BBC Sport"),
+    ({"source_ids": [1, 3]}, "only reported by BBC Sport"),  # same publisher twice
+    ({"summary": "The fee was £10m, and 12 games unbeaten."}, "12"),  # only one publisher says 12
+])
+def test_story_checks(changes, reason):
+    problem = write.problem_with(story(**changes), {**two(other="Unbeaten in 12."), 3: item(3)})
+    assert problem is None if reason is None else reason in problem
+
+
+def test_copied_wording_is_rejected():
+    source = item(text="Unai Emery has built a side that nobody in the league wants to face")
+    copied = story(summary="Emery has built a side that nobody in the league wants to face")
+    assert "too close" in write.problem_with(copied, {**two(), 1: source})
+
+
+def test_shared_names_and_titles_are_not_copying():
+    source = item(text="Real Betis sporting director Manu Fajardo is wanted")
+    fine = story(headline="Liverpool hire Fajardo", summary="Real Betis sporting director Manu Fajardo joins them")
+    assert write.problem_with(fine, {**two(), 1: source}) is None
+
+
+def test_caption_credits_ai_but_names_no_publisher():
+    caption = make_caption([story()], "1 May 2026")
+    assert "written with AI" in caption and "BBC" not in caption
+
+
+def claude_reply(payload):
+    return 200, {"id": "msg_1", "type": "message", "role": "assistant", "model": "claude-opus-5-6",
+                 "content": [{"type": "text", "text": json.dumps(payload)}], "stop_reason": "end_turn",
+                 "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
+
+
+def test_digest_keeps_only_stories_that_pass_both_checks(server):
+    good, invented, unfair = story(), story(headline="Villa win 5-0"), story(headline="Chelsea disgrace")
+    replies = iter([
+        {"stories": [s.model_dump() for s in (good, invented, unfair)]},
+        {"verdicts": [{"story": 0, "ok": True, "reason": ""}, {"story": 1, "ok": False, "reason": "unfair"}]},
+    ])
+    server.respond = lambda *a: claude_reply(next(replies))
+    client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    items = list(two().values())
+    assert write.review(write.write_draft(items, client), items, client) == [good]
+    sent = json.loads(server.calls[0][3])
+    assert sent["model"] == "claude-opus-5-6" and sent["fallbacks"] == "default"
+    assert sent["output_config"]["effort"] == "medium"
+    assert sent["output_config"]["format"]["type"] == "json_schema"
+
+
+def test_slides_are_instagram_sized_jpegs(tmp_path):
+    long = story(headline="Wolverhampton Wanderers and Brighton & Hove Albion agree a deal", summary="Ødegaard, Gyökeres and Šeško " * 8,
+                 category="Official decision")
+    names = cards.render([long] * 5, "30 September 2026", tmp_path)
+    assert len(names) == 7  # cover, five stories, follow
+    assert names[-1] == cards.FOLLOW
+    for name in names:
+        with Image.open(cards.ASSETS.parent / name if "/" in name else tmp_path / name) as image:
+            assert (image.format, image.size) == ("JPEG", (1080, 1350))
+
+
+def fake_instagram(existing=(), accounts=("pldaily",), refuse_label=False):
+    ids = iter(range(100, 200))
+
+    def respond(method, path, form, raw):
+        if path == "/me/assigned_instagram_accounts":
+            return 200, {"data": [{"id": str(7 + n), "username": name} for n, name in enumerate(accounts)]}
+        if path == "/7/media" and method == "GET":
+            return 200, {"data": list(existing)}
+        if refuse_label and "is_ai_generated" in form:
+            return 400, {"error": {"message": "Unsupported parameter is_ai_generated", "code": 100}}
+        if method == "GET":
+            return 200, {"status_code": "FINISHED"}
+        return 200, {"id": str(next(ids))}
+    return respond
+
+
+def test_publish_sequence(server):
+    server.respond = fake_instagram()
+    media = instagram.Instagram("tok", server.url, 0).publish(["https://x.test/0.jpg", "https://x.test/1.jpg"], "News, 1 May\n\nx")
+    posts = [(path, form) for method, path, form, *_ in server.calls if method == "POST"]
+    assert [p for p, _ in posts] == ["/7/media"] * 3 + ["/7/media_publish"]
+    assert posts[0][1] == {"image_url": "https://x.test/0.jpg", "is_carousel_item": "true"}
+    assert posts[2][1] == {"media_type": "CAROUSEL", "children": "100,101", "caption": "News, 1 May\n\nx",
+                           "is_ai_generated": "true"}
+    assert posts[3][1] == {"creation_id": "102"} and media == "103"
+
+
+def test_rerun_does_not_post_twice(server):
+    server.respond = fake_instagram([{"id": "55", "caption": "News, 1 May\n\nx"}])
+    assert instagram.Instagram("tok", server.url, 0).publish(["https://x.test/0.jpg"], "News, 1 May\n\ny") == "55"
+    assert not [c for c in server.calls if c[0] == "POST"]
+
+
+def test_posts_without_ai_label_if_instagram_refuses_it(server):
+    server.respond = fake_instagram(refuse_label=True)
+    assert instagram.Instagram("tok", server.url, 0).publish(["https://x.test/0.jpg"], "c") == "102"
+
+
+@pytest.mark.parametrize("accounts", [(), ("a", "b")])
+def test_refuses_to_guess_the_account(server, accounts):
+    server.respond = fake_instagram(accounts=accounts)
+    with pytest.raises(instagram.InstagramError, match="expected one"):
+        instagram.Instagram("tok", server.url, 0).account()
+
+
+def test_api_errors_are_readable(server):
+    server.respond = lambda *a: (400, {"error": {"message": "Bad token", "code": 190}})
+    with pytest.raises(instagram.InstagramError, match=r"Bad token \(code 190\)"):
+        instagram.Instagram("tok", server.url, 0).publish(["https://x.test/0.jpg"], "c")
+
+
+EVENING = datetime(2026, 12, 24, 18, 23, tzinfo=timezone.utc)
+
+
+def test_filter_keeps_only_stories_two_publishers_cover():
+    lone = item(3, "Liverpool plan stadium expansion", "Anfield could gain 5,000 seats.", "The Standard")
+    same = item(4, "Villa win 2-0 at Chelsea again", "Alysson scored twice.", "BBC Sport")
+    assert [i.id for i in news.shared(list(two().values()) + [lone])] == [1, 2]
+    assert news.shared([two()[1], same]) == []  # one publisher twice is not two
+
+
+def test_shorten_keeps_whole_sentences():
+    assert news.shorten("A short one.") == "A short one."
+    assert news.shorten("Villa won at Chelsea. " * 40).endswith("Chelsea.")
+
+
+@pytest.fixture
+def claude(server):
+    """Answers as writer or checker, counts calls, and fails the checker while `down` is set."""
+    def respond(method, path, form, raw):
+        checking = "last check before" in raw
+        server.paid.append("check" if checking else "write")
+        if checking and server.down:
+            return 400, {"type": "error", "error": {"type": "invalid_request_error", "message": "x"}}
+        return claude_reply({"verdicts": [{"story": 0, "ok": True, "reason": ""}]} if checking
+                            else {"stories": [story().model_dump()]})
+    server.paid, server.down, server.respond = [], False, respond
+    server.client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    return server
+
+
+def test_repeat_run_reuses_stories(claude, tmp_path):
+    items = list(two().values())
+    first = write.todays_digest(items, EVENING, tmp_path, claude.client)
+    assert first == write.todays_digest([], EVENING, tmp_path, claude.client) and first[1] == [story()]
+    assert claude.paid == ["write", "check"]
+
+
+def test_failed_check_resumes_without_rewriting_then_stops(claude, tmp_path):
+    claude.down = True
+    for _ in range(2):
+        with pytest.raises(anthropic.BadRequestError):
+            write.todays_digest(list(two().values()), EVENING, tmp_path, claude.client)
+    assert write.todays_digest(list(two().values()), EVENING, tmp_path, claude.client) == ([], [])
+    assert claude.paid == ["write", "check", "check"]
+
+
+def test_no_shared_stories_means_no_call(claude, tmp_path):
+    assert write.todays_digest([two()[1]], EVENING, tmp_path, claude.client) == ([], [])
+    assert claude.paid == []

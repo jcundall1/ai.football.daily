@@ -1,0 +1,210 @@
+{
+  "caption": "Premier League round-up, 21 December 2026\n\n1. Latest results\n2. League table\n\n#PremierLeague #EPL #FootballNews",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "02.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "match:560693",
+    "match:560694",
+    "match:560697",
+    "match:560699",
+    "match:560701"
+  ],
+  "stories": [
+    {
+      "category": "Results",
+      "headline": "Latest results",
+      "note": "Sun 20 Dec and Mon 21 Dec",
+      "rows": [
+        [
+          "Brighton Hove",
+          "4-0",
+          "Ipswich Town"
+        ],
+        [
+          "Nottingham",
+          "2-1",
+          "Everton"
+        ],
+        [
+          "Sunderland",
+          "2-2",
+          "Crystal Palace"
+        ],
+        [
+          "Arsenal",
+          "3-2",
+          "Man United"
+        ],
+        [
+          "Chelsea",
+          "0-2",
+          "Aston Villa"
+        ]
+      ],
+      "ids": [
+        "match:560693",
+        "match:560694",
+        "match:560697",
+        "match:560699",
+        "match:560701"
+      ],
+      "channels": []
+    },
+    {
+      "category": "Table",
+      "headline": "League table",
+      "note": "As of Mon 21 Dec",
+      "rows": [
+        [
+          "1",
+          "Arsenal",
+          "16",
+          "+14",
+          "37"
+        ],
+        [
+          "2",
+          "Man City",
+          "16",
+          "+11",
+          "31"
+        ],
+        [
+          "3",
+          "Brighton Hove",
+          "16",
+          "+21",
+          "30"
+        ],
+        [
+          "4",
+          "Liverpool",
+          "16",
+          "+7",
+          "29"
+        ],
+        [
+          "5",
+          "Leeds United",
+          "16",
+          "+10",
+          "27"
+        ],
+        [
+          "6",
+          "Brentford",
+          "16",
+          "+12",
+          "25"
+        ],
+        [
+          "7",
+          "Aston Villa",
+          "16",
+          "+6",
+          "25"
+        ],
+        [
+          "8",
+          "Newcastle",
+          "16",
+          "+4",
+          "25"
+        ],
+        [
+          "9",
+          "Hull City",
+          "16",
+          "+6",
+          "24"
+        ],
+        [
+          "10",
+          "Chelsea",
+          "16",
+          "+1",
+          "23"
+        ],
+        [
+          "11",
+          "Bournemouth",
+          "16",
+          "0",
+          "23"
+        ],
+        [
+          "12",
+          "Tottenham",
+          "16",
+          "0",
+          "20"
+        ],
+        [
+          "13",
+          "Nottingham",
+          "16",
+          "-4",
+          "18"
+        ],
+        [
+          "14",
+          "Everton",
+          "16",
+          "-5",
+          "18"
+        ],
+        [
+          "15",
+          "Coventry City",
+          "16",
+          "-17",
+          "16"
+        ],
+        [
+          "16",
+          "Sunderland",
+          "16",
+          "-11",
+          "14"
+        ],
+        [
+          "17",
+          "Fulham",
+          "16",
+          "-8",
+          "13"
+        ],
+        [
+          "18",
+          "Crystal Palace",
+          "16",
+          "-16",
+          "12"
+        ],
+        [
+          "19",
+          "Ipswich Town",
+          "16",
+          "-17",
+          "12"
+        ],
+        [
+          "20",
+          "Man United",
+          "16",
+          "-14",
+          "11"
+        ]
+      ],
+      "ids": [],
+      "channels": []
+    }
+  ],
+  "ai": false,
+  "scheduled": false,
+  "media_id": "18084935252466672"
+}
