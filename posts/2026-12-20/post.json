@@ -1,0 +1,60 @@
+{
+  "caption": "Premier League results, 20 December 2026\nBrentford 1-4 Newcastle\nBournemouth 1-1 Coventry\nLeeds 3-0 Fulham\nMan City 2-1 Hull City\nLiverpool 2-1 Spurs\n\nWho impressed you most?\n\n#PremierLeague #BrentfordFC #NUFC #LUFC #FulhamFC",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "match:560692",
+    "match:560695",
+    "match:560696",
+    "match:560698",
+    "match:560700"
+  ],
+  "stories": [
+    {
+      "category": "Results",
+      "headline": "Latest results",
+      "note": "Sat 19 Dec",
+      "rows": [
+        [
+          "Brentford",
+          "1-4",
+          "Newcastle"
+        ],
+        [
+          "Bournemouth",
+          "1-1",
+          "Coventry City"
+        ],
+        [
+          "Leeds United",
+          "3-0",
+          "Fulham"
+        ],
+        [
+          "Man City",
+          "2-1",
+          "Hull City"
+        ],
+        [
+          "Liverpool",
+          "2-1",
+          "Tottenham"
+        ]
+      ],
+      "ids": [
+        "match:560695",
+        "match:560698",
+        "match:560692",
+        "match:560696",
+        "match:560700"
+      ],
+      "channels": []
+    }
+  ],
+  "ai": false,
+  "scheduled": false,
+  "media_id": null
+}
