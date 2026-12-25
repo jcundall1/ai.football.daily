@@ -1,0 +1,66 @@
+{
+  "caption": "Premier League fixtures, 25 December 2026\nSaturday's fixtures (UK times)\n12:30 Aston Villa v Leeds (TNT Sports)\n15:00 Everton v Sunderland (not live on TV)\n15:00 Fulham v Brighton (not live on TV)\n15:00 Ipswich v Brentford (not live on TV)\n15:00 Spurs v Bournemouth (not live on TV)\n17:30 Hull City v Liverpool (Sky Sports)\n20:00 Newcastle v Man City (Sky Sports)\n\nWhich game are you looking forward to?\n\n#PremierLeague #AVFC #LUFC #EvertonFC #SAFC",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [],
+  "stories": [
+    {
+      "category": "Fixtures",
+      "headline": "Saturday's fixtures",
+      "note": "Sat 26 Dec, UK times",
+      "rows": [
+        [
+          "Aston Villa",
+          "12:30",
+          "Leeds United"
+        ],
+        [
+          "Everton",
+          "15:00",
+          "Sunderland"
+        ],
+        [
+          "Fulham",
+          "15:00",
+          "Brighton Hove"
+        ],
+        [
+          "Ipswich Town",
+          "15:00",
+          "Brentford"
+        ],
+        [
+          "Tottenham",
+          "15:00",
+          "Bournemouth"
+        ],
+        [
+          "Hull City",
+          "17:30",
+          "Liverpool"
+        ],
+        [
+          "Newcastle",
+          "20:00",
+          "Man City"
+        ]
+      ],
+      "ids": [],
+      "channels": [
+        "TNT Sports",
+        "Not live on TV",
+        "Not live on TV",
+        "Not live on TV",
+        "Not live on TV",
+        "Sky Sports",
+        "Sky Sports"
+      ]
+    }
+  ],
+  "ai": false,
+  "scheduled": false,
+  "media_id": null
+}
