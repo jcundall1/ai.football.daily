@@ -1,0 +1,113 @@
+{
+  "caption": "Premier League news, 26 December 2026\nSone Aluko in interim charge of Ipswich after O'Neil exit\nShould Gomez have had to leave the pitch before Hull's goal?\nShould Donnarumma keep his place in goal for Man City?\nWhere do Fulham need to improve the most?\nWhat do Everton need to change to start winning again?\n\nHeadlines written with AI.\n\n#PremierLeague #ITFC #HCAFC #MCFC #FulhamFC",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "02.jpg",
+    "03.jpg",
+    "04.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:055babdff7f9ee00",
+    "news:09470390073d3e0b",
+    "news:0ed948eeedf4585c",
+    "news:0f2bb6cd77c53f49",
+    "news:14fcdd75abecb010",
+    "news:16e736d7e23ba429",
+    "news:242109e3698e3627",
+    "news:26857f2f3c65ee33",
+    "news:5267c9822ad633d9",
+    "news:573e15da949b0d06",
+    "news:669a41be39bb04e8",
+    "news:732bb41d6b333d3a",
+    "news:7386996a79f380e0",
+    "news:7e9fbd024cc304b3",
+    "news:921788d88fd165be",
+    "news:9bb45fa5fbf21f76",
+    "news:a44c3eaa8572ee5e",
+    "news:bc09f8ce1bf44f1f",
+    "news:bd9179facc6ec3b0",
+    "news:c3904dc2b1fea9ab",
+    "news:c3ed7e3e88570fee",
+    "news:cabd5acf3af62d4e",
+    "news:cb6793c4c7582bad",
+    "news:d2a4bc06df6a890c",
+    "news:d7c19cad8c2a122b",
+    "news:de650321d9f5655e",
+    "news:e614a84303a779ad"
+  ],
+  "stories": [
+    {
+      "headline": "Sone Aluko in interim charge of Ipswich after O'Neil exit",
+      "category": "Manager",
+      "source_ids": [
+        14,
+        32
+      ],
+      "player": null,
+      "returning": false
+    },
+    {
+      "headline": "Should Gomez have had to leave the pitch before Hull's goal?",
+      "category": "Talking point",
+      "source_ids": [
+        1,
+        9,
+        18,
+        19,
+        22,
+        31,
+        40,
+        53,
+        55
+      ],
+      "player": null,
+      "returning": false
+    },
+    {
+      "headline": "Should Donnarumma keep his place in goal for Man City?",
+      "category": "Talking point",
+      "source_ids": [
+        8,
+        17,
+        29,
+        39,
+        44,
+        51
+      ],
+      "player": null,
+      "returning": false
+    },
+    {
+      "headline": "Where do Fulham need to improve the most?",
+      "category": "Talking point",
+      "source_ids": [
+        10,
+        33,
+        41,
+        47,
+        61
+      ],
+      "player": null,
+      "returning": false
+    },
+    {
+      "headline": "What do Everton need to change to start winning again?",
+      "category": "Talking point",
+      "source_ids": [
+        3,
+        13,
+        26,
+        34,
+        43
+      ],
+      "player": null,
+      "returning": false
+    }
+  ],
+  "back": [],
+  "ai": true,
+  "scheduled": false,
+  "media_id": null
+}
