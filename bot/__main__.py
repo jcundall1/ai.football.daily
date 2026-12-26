@@ -4,12 +4,12 @@ import json
 import os
 import sys
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import artwork, cards, clubs, config, data, instagram, news, tv, write
-from .ready import COUNTS, NEWS, today
+from .ready import COUNTS, INJURED, NEWS, today
 
 
 def past_day(text):
@@ -70,7 +70,26 @@ def recent_links(posts, news_posts=False, limit=4):
     return {link for post in published(posts, news_posts)[-limit:] for link in post["links"]}
 
 
-def known(posts, each=5):
+def injured(posts, today):
+    """Players the news is checked for each day: those out at the start, then everyone whose injury we've posted, until
+    they return."""
+    file = posts / INJURED
+    out = {p["name"]: p["club"] for p in json.loads(file.read_text())["players"]} if file.exists() else {}
+    for file in sorted(posts.glob(f"*/{NEWS}/post.json")):
+        post, day = json.loads(file.read_text()), date.fromisoformat(file.parts[-3])
+        for story in post.get("stories", []) if post["media_id"] else []:
+            if story["category"] == "Injury" and story.get("player"):
+                out.pop(story["player"], None)
+                if not story["returning"]:
+                    out[story["player"]] = next(iter(clubs.mentioned(story["headline"])), "")
+        # Seen playing, but not posted: a few more days gives a second publisher time to report it
+        if post["scheduled"] and (today - day).days >= 3:
+            for name in post.get("back", []):
+                out.pop(name, None)
+    return [{"name": name, "club": club} for name, club in out.items()]
+
+
+def known(posts, today, each=5):
     """What helps Claude avoid repeats and judge injuries: earlier headlines, and each club's top players this season."""
     earlier = [post["stories"] for post in published(posts, news_posts=True)]
     injuries = [s["headline"] for stories in earlier for s in stories if s["category"] == "Injury"]
@@ -80,7 +99,7 @@ def known(posts, each=5):
         if len(clubs_players.setdefault(club, [])) < each:
             clubs_players[club].append(name)
     return {"recent_headlines": [s["headline"] for stories in earlier[-7:] for s in stories],
-            "injuries_already_posted": injuries[-50:], "leading_players": clubs_players}
+            "injured_players": injured(posts, today), "injuries_already_posted": injuries[-50:], "leading_players": clubs_players}
 
 
 def build(args):
@@ -93,6 +112,7 @@ def build(args):
         if post["media_id"] or (args.scheduled and post.get("scheduled")):
             print(f"{folder} is already done")
             return
+    back = []
     if args.stories:  # offline preview from a saved file, no API key needed
         saved = json.loads(Path(args.stories).read_text())
         items = [news.Item(**i) for i in saved["items"]]
@@ -100,14 +120,17 @@ def build(args):
     else:
         used = recent_links(Path(args.out), args.news)
         if args.news:
-            items, stories = write.todays_digest(news.collect(used), now, known=known(Path(args.out)))
+            facts = known(Path(args.out), now.date())
+            found = news.collect(used, watched=facts["injured_players"])
+            items, stories, back = write.todays_digest(found, now, known=facts)
         else:
             items, stories = [], data.collect(used, now, wait=args.scheduled and now.hour < config.LAST_CALL)
     if not stories:
         print("No stories passed the checks, so there is no news post" if args.news else "No match data, so there is no match post")
         if args.scheduled:  # recorded so that tonight's later runs don't pay to look again
             folder.mkdir(parents=True, exist_ok=True)
-            file.write_text(json.dumps({"images": [], "links": [], "scheduled": True, "media_id": None}, indent=2))
+            file.write_text(json.dumps({"images": [], "links": [], **({"back": back} if args.news else {}),
+                                        "scheduled": True, "media_id": None}, indent=2, ensure_ascii=False))
         return
     by_id = {i.id: i for i in items}
     date_label = f"{now.day} {now:%B %Y}"
@@ -118,6 +141,7 @@ def build(args):
         "links": sorted({i for s in stories for i in s.ids} if uses_data(stories)
                         else {by_id[i].key for s in stories for i in s.source_ids}),
         "stories": [asdict(s) if uses_data(stories) else s.model_dump() for s in stories],
+        **({"back": back} if args.news else {}),
         "ai": not uses_data(stories),
         "scheduled": args.scheduled,
         "media_id": None,

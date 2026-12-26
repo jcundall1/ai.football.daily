@@ -190,7 +190,7 @@ def bot(monkeypatch, tmp_path):
     import json
     from types import SimpleNamespace
     from bot import __main__ as main
-    state = SimpleNamespace(status="FINISHED", down=False, posted=[], digests=0, matches=True, news=([], []))
+    state = SimpleNamespace(status="FINISHED", down=False, posted=[], digests=0, matches=True, news=([], [], []))
     state.used = []
     monkeypatch.setenv("FOOTBALL_DATA_TOKEN", "x")
     monkeypatch.setenv("INSTAGRAM_TOKEN", "x")
@@ -216,7 +216,7 @@ def bot(monkeypatch, tmp_path):
             state.urls = urls
             return "99"
     monkeypatch.setattr(data.Client, "get", get)
-    monkeypatch.setattr(main.news, "collect", lambda used: state.used.append(used) or ["item"])
+    monkeypatch.setattr(main.news, "collect", lambda used, watched: state.used.append(used) or ["item"])
     monkeypatch.setattr(main.write, "todays_digest", digest)
     monkeypatch.setattr(main.instagram, "Instagram", Insta)
     real_today = main.today
@@ -253,7 +253,7 @@ def test_news_goes_out_on_a_matchday_as_well(bot, tmp_path):
     from bot.news import Item
     from bot.write import Story
     items = [Item(1, "A", "x", "", "http://a", ""), Item(2, "B", "x", "", "http://b", "")]
-    bot.news = items, [Story(headline="Everton sign a goalkeeper", category="Transfer", source_ids=[1, 2])]
+    bot.news = items, [Story(headline="Everton sign a goalkeeper", category="Transfer", source_ids=[1, 2])], []
     assert bot.run(evening(17, 7), news=True) == bot.run(evening(17, 37), news=True) == 1
     assert bot.digests == 1 and bot.posted[0].startswith("Premier League news, 26 December 2026\nEverton sign")
     assert bot.urls[0].endswith("/2026-12-26/news/00.jpg") and (tmp_path / "2026-12-26/news/00.jpg").exists()
@@ -261,6 +261,54 @@ def test_news_goes_out_on_a_matchday_as_well(bot, tmp_path):
     assert bot.urls[0].endswith("/2026-12-26/00.jpg") and bot.saved()["ai"] is False
     bot.run(evening(17, 7, day=27), news=True)
     assert bot.used == [set(), {i.key for i in items}]  # match posts in between don't push out yesterday's news
+
+
+def test_an_injured_player_is_followed_until_the_return_is_posted(bot, tmp_path):
+    from bot.__main__ import injured
+    from bot.news import Item
+    from bot.write import Story
+    items = [Item(1, "A", "x", "", "http://a", ""), Item(2, "B", "x", "", "http://b", "")]
+
+    def post(day, *stories, back=(), publish=True):
+        bot.news = items, list(stories), list(back)
+        bot.run(evening(17, 7, day=day), news=True, publish=publish)
+
+    def out(day):
+        return [p["name"] for p in injured(tmp_path, evening(17, day=day).date())]
+    (tmp_path / "injured.json").write_text('{"players": [{"name": "Reece James", "club": "Chelsea"}, {"name": "Chris Wood", "club": "Nott\'m Forest"}]}')
+    assert out(20) == ["Reece James", "Chris Wood"]
+    hurt = Story(headline="Arsenal lose Saka to a knee injury", category="Injury", source_ids=[1, 2], player="Bukayo Saka")
+    post(20, hurt, publish=False)
+    assert "Bukayo Saka" not in out(21)  # nobody saw it
+    post(21, hurt)
+    assert injured(tmp_path, evening(17, day=22).date())[-1] == {"name": "Bukayo Saka", "club": "Arsenal"}
+    post(22, back=["Chris Wood"])  # one publisher has seen him play, so there is no story yet
+    assert "Chris Wood" in out(24) and out(25) == ["Reece James", "Bukayo Saka"]
+    post(26, Story(headline="Saka returns for Arsenal", category="Injury", source_ids=[1, 2], player="Bukayo Saka", returning=True))
+    assert out(27) == ["Reece James"]
+
+
+def test_older_news_is_kept_only_for_injured_players(monkeypatch):
+    from types import SimpleNamespace
+    from bot import config, news
+    rows = [("Sesko back for Manchester United", 24), ("Sesko is a surname", 24), ("Benjamin Sesko plays", 22), ("New", 26)]
+    feed = "<rss><channel>" + "".join(f"<item><title>{title}</title><link>http://x/{n}</link><pubDate>{day} Dec 2026 18:00:00 GMT</pubDate></item>"
+                                      for n, (title, day) in enumerate(rows)) + "</channel></rss>"
+    monkeypatch.setattr(config, "FEEDS", {"X": "http://x"})
+    monkeypatch.setattr(news.requests, "get", lambda *a, **k: SimpleNamespace(content=feed.encode(), raise_for_status=lambda: None))
+    now, sesko = datetime(2026, 12, 26, 20, tzinfo=timezone.utc), {"name": "Benjamin Šeško", "club": "Man United"}
+    assert [i.title for i in news.collect(now=now)] == ["New"]
+    items = news.collect(now=now, watched=[sesko])
+    assert [i.title for i in items] == ["Sesko back for Manchester United", "New"]
+    assert [i.title for i in news.shared(items, watched=[sesko])] == ["Sesko back for Manchester United"]
+
+
+def test_the_starting_list_of_injured_players_is_usable():
+    import json
+    from bot import news
+    players = json.loads((cards.ASSETS.parent / "posts" / "injured.json").read_text())["players"]
+    assert len({p["name"] for p in players}) == len(players) and {p["club"] for p in players} <= {c.name for c in EVERY}
+    assert all(news.about(news.Item(1, "A", f"{p['name']} is back", "", "", ""), p) for p in players)
 
 
 def test_when_news_goes_ahead(tmp_path):

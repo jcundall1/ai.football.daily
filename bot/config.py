@@ -16,6 +16,7 @@ FEEDS = {
     "The Standard": "https://www.standard.co.uk/sport/football/rss",
 }
 HOURS_BACK = 26  # slightly over a day, so late runs leave no gap
+HOURS_WATCHED = 74  # longer for injured players, as publishers may report a return on different days
 MAX_STORIES = 5
 
 MIN_PUBLISHERS = 2  # every fact must be reported by at least this many different publishers

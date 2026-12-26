@@ -4,6 +4,7 @@ import html
 import math
 import re
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import dataclass
@@ -12,7 +13,7 @@ from email.utils import parsedate_to_datetime
 
 import requests
 
-from . import config
+from . import clubs, config
 
 # Pages that are not a news story in themselves
 SKIP = re.compile(
@@ -45,6 +46,22 @@ def clean(raw):
     return " ".join(re.sub(r"<[^>]+>", " ", html.unescape(raw or "")).split())
 
 
+def plain(text):
+    """Without accents, as publishers often leave them out."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
+def about(item, player):
+    """True if an item names a player: by surname, along with the first name or the club, as some surnames are common."""
+    text, names = plain(item.full_text), plain(player["name"]).split()
+    return bool(re.search(rf"\b{re.escape(names[-1])}\b", text)) and (
+        len(names) == 1 or bool(re.search(rf"\b{re.escape(names[0])}\b", text)) or player["club"] in clubs.mentioned(item.full_text))
+
+
+def watching(item, players):
+    return any(about(item, player) for player in players)
+
+
 def parse_feed(source, xml_bytes, since):
     found = []
     for node in ET.fromstring(xml_bytes).iter("item"):
@@ -61,19 +78,23 @@ def parse_feed(source, xml_bytes, since):
     return found
 
 
-def collect(already_used=frozenset(), now=None):
-    since = (now or datetime.now(timezone.utc)) - timedelta(hours=config.HOURS_BACK)
+def collect(already_used=frozenset(), now=None, watched=()):
+    """The latest items, and slightly older ones about the `watched` players."""
+    now = now or datetime.now(timezone.utc)
+    since, earliest = (now - timedelta(hours=hours) for hours in (config.HOURS_BACK, config.HOURS_WATCHED))
     items, seen = [], set(already_used)
     for source, url in config.FEEDS.items():
         try:
             reply = requests.get(url, timeout=20, headers={"User-Agent": "football-digest-bot/1.0"})
             reply.raise_for_status()
-            batch = parse_feed(source, reply.content, since)
+            batch = parse_feed(source, reply.content, earliest)
         except (requests.RequestException, ET.ParseError) as err:
             # One broken feed should not stop the day's post
             print(f"warning: skipped {source}: {err}", file=sys.stderr)
             continue
         for item in batch:
+            if datetime.fromisoformat(item.published) < since and not watching(item, watched):
+                continue
             if item.key not in seen:
                 seen.add(item.key)
                 items.append(item)
@@ -91,11 +112,11 @@ tuesday wednesday thursday friday following your being also other there here sti
 read full story""".split())
 
 
-def shared(items, needed=6):
+def shared(items, needed=6, watched=()):
     """Items that seem to cover the same story as an item from another publisher.
 
     Only those can pass the two-publisher rule, so there is no point paying Claude to read the rest. Rarer words
-    count for more. The bar is low on purpose: Claude and the checks sort out false matches, but not missed ones.
+    count for more. Anything about the `watched` players is kept too. The bar is low on purpose: Claude and the checks sort out false matches, but not missed ones.
     """
     words = {i.id: set(re.findall(r"[a-z][a-z-]{3,}|\d{2,}", re.sub(r"['\u2019]s\b", "", i.full_text.lower()))) - COMMON
              for i in items}
@@ -103,7 +124,7 @@ def shared(items, needed=6):
     total = max(len(items), 40)  # so that a quiet day with few items is judged the same way
     keep = {i.id for a in items for b in items if a.source != b.source
             and sum(math.log(total / seen_in[w]) for w in words[a.id] & words[b.id]) >= needed for i in (a, b)}
-    return [i for i in items if i.id in keep]
+    return [i for i in items if i.id in keep or watching(i, watched)]
 
 
 def shorten(text, limit=500):

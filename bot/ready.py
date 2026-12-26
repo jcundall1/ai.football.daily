@@ -14,6 +14,7 @@ from . import config
 
 PLAYED = ("FINISHED", "AWARDED")
 NEWS = "news"  # the folder in posts/<date>/ for that day's news post
+INJURED = "injured.json"  # in posts/: important players who were out when the bot began following injuries
 COUNTS = "player-totals.json"  # in posts/: everyone's totals, the matches counted in them and the Reels still to post
 PLAYER_REELS = "players-*.json"  # in posts/<date>/: one for each player Reel published that day
 OFF = ("POSTPONED", "CANCELLED", "SUSPENDED")

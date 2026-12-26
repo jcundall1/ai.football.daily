@@ -1,6 +1,6 @@
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -75,8 +75,9 @@ def test_feed_drops_old_and_non_news_items():
     ({"headline": "Who should start in goal for Villa?"}, "only a talking point"),
     ({"headline": "Villa need a new goalkeeper", "category": "Talking point"}, "only a talking point"),
     ({"headline": "Who should start in goal for Villa?", "category": "Talking point", "source_ids": [1]}, "only reported by"),
-    ({"headline": "Emery confirms Watkins injury", "category": "Injury"}, None),
-    ({"headline": "Watkins returns from injury", "category": "Injury"}, None),
+    ({"headline": "Emery confirms Watkins injury", "category": "Injury", "player": "Ollie Watkins"}, None),
+    ({"headline": "Watkins returns from injury", "category": "Injury", "player": "Ollie Watkins"}, None),
+    ({"headline": "Watkins returns from injury", "category": "Injury"}, "which player"),
     ({"headline": "Watkins still out injured", "category": "Injury"}, "not a new injury"),
     ({"headline": "Watkins remains out for Villa", "category": "Injury"}, "not a new injury"),
     ({"headline": "Villa win in May"}, None),  # the month, not a hedge
@@ -90,16 +91,31 @@ def test_story_checks(changes, reason):
 
 
 def test_what_claude_is_told_about_injuries(tmp_path):
-    assert known(tmp_path) == {"recent_headlines": [], "injuries_already_posted": [], "leading_players": {}}
+    today = date(2027, 1, 10)
+    assert known(tmp_path, today) == {"recent_headlines": [], "injured_players": [], "injuries_already_posted": [], "leading_players": {}}
     for day, media_id in (("2027-01-08", "9"), ("2027-01-09", None)):
         (tmp_path / day / "news").mkdir(parents=True)
-        (tmp_path / day / "news" / "post.json").write_text(json.dumps({"media_id": media_id, "stories": [
-            {"headline": f"Injury {day}", "category": "Injury"}, {"headline": "Signed", "category": "Transfer"}]}))
+        (tmp_path / day / "news" / "post.json").write_text(json.dumps({"media_id": media_id, "scheduled": True, "stories": [
+            {"headline": f"Injury {day}", "category": "Injury", "player": "P7", "returning": False}, {"headline": "Signed", "category": "Transfer"}]}))
     players = {f"arsenal|{n}": [f"P{n}", "Arsenal", n, 0, 0] for n in range(8)}
     (tmp_path / "player-totals.json").write_text(json.dumps({"players": players}))
-    assert known(tmp_path) == {"recent_headlines": ["Injury 2027-01-08", "Signed"],  # the other post never went out
+    assert known(tmp_path, today) == {"recent_headlines": ["Injury 2027-01-08", "Signed"],  # the other post never went out
+                               "injured_players": [{"name": "P7", "club": ""}],
                                "injuries_already_posted": ["Injury 2027-01-08"],
                                "leading_players": {"Arsenal": ["P7", "P6", "P5", "P4", "P3"]}}
+
+
+def test_only_the_return_of_an_injured_player_is_news(server):
+    def injury(player, returning):
+        return story(headline="Villa forward news", category="Injury", player=player, returning=returning).model_dump()
+    server.respond = lambda *a: claude_reply({"stories": [injury("Ollie Sesko", False), injury("Ollie Sesko", True), injury("New Man", False)],
+                                              "back": ["Ollie Sesko", "Nobody Known", "Chris Wood"]})
+    items = [item(text="Ollie Sesko is in the team."), item(2, text="Sesko starts for Villa.", source="Sky Sports")]
+    known = {"injured_players": [{"name": "Ollie Šeško", "club": "Aston Villa"}, {"name": "Chris Wood", "club": "Nott'm Forest"}]}
+    client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    stories, back = write.write_draft(items, client, known)
+    assert [(s.player, s.returning) for s in stories] == [("Ollie Šeško", True), ("New Man", False)]
+    assert back == ["Ollie Šeško"]  # nothing in the news mentions the others
 
 
 def test_match_results_are_not_a_kind_of_story():
@@ -133,14 +149,14 @@ def claude_reply(payload):
 def test_digest_keeps_only_stories_that_pass_both_checks(server):
     good, invented, unfair = story(), story(headline="Villa win 5-0"), story(headline="Chelsea disgrace")
     replies = iter([
-        {"stories": [s.model_dump() for s in (good, invented, unfair)]},
+        {"stories": [s.model_dump() for s in (good, invented, unfair)], "back": []},
         {"verdicts": [{"story": 0, "ok": True, "reason": ""}, {"story": 1, "ok": False, "reason": "unfair"}]},
     ])
     server.respond = lambda *a: claude_reply(next(replies))
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
     items = list(two().values())
     known = {"injuries_already_posted": ["Saka injured"], "leading_players": {"Arsenal": ["Bukayo Saka"]}}
-    assert write.review(write.write_draft(items, client, known), items, client, known) == [good]
+    assert write.review(write.write_draft(items, client, known)[0], items, client, known) == [good]
     sent = json.loads(server.calls[0][3])
     assert sent["model"] == "claude-opus-5-6" and sent["fallbacks"] == "default"
     assert sent["output_config"]["effort"] == "medium"
@@ -237,7 +253,7 @@ def claude(server):
         if checking and server.down:
             return 400, {"type": "error", "error": {"type": "invalid_request_error", "message": "x"}}
         return claude_reply({"verdicts": [{"story": 0, "ok": True, "reason": ""}]} if checking
-                            else {"stories": [story().model_dump()]})
+                            else {"stories": [story().model_dump()], "back": []})
     server.paid, server.down, server.respond = [], False, respond
     server.client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
     return server
@@ -255,10 +271,10 @@ def test_failed_check_resumes_without_rewriting_then_stops(claude, tmp_path):
     for _ in range(2):
         with pytest.raises(anthropic.BadRequestError):
             write.todays_digest(list(two().values()), EVENING, tmp_path, claude.client)
-    assert write.todays_digest(list(two().values()), EVENING, tmp_path, claude.client) == ([], [])
+    assert write.todays_digest(list(two().values()), EVENING, tmp_path, claude.client) == ([], [], [])
     assert claude.paid == ["write", "check", "check"]
 
 
 def test_no_shared_stories_means_no_call(claude, tmp_path):
-    assert write.todays_digest([two()[1]], EVENING, tmp_path, claude.client) == ([], [])
+    assert write.todays_digest([two()[1]], EVENING, tmp_path, claude.client) == ([], [], [])
     assert claude.paid == []
