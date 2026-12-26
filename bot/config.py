@@ -20,11 +20,15 @@ MIN_STORIES = 1  # fewer verified stories than this: skip the day
 
 MIN_PUBLISHERS = 2  # every fact must be reported by at least this many different publishers
 
+REEL_MIN_GAMES = 2  # the table Reel waits until there are this many new games to show
+PLAYERS_MIN_GAMES = 8  # the player Reel waits for most of a round since the last one
+
 CLAUDE_ATTEMPTS = 2  # most times a day that news may be written with Claude, manual tests included
 MODEL = "claude-opus-5-6"
 TIMEZONE = "Europe/London"
 LAST_CALL = 23  # from this hour, scheduled runs stop waiting for late matches and post what they have
 GRAPH_URL = "https://graph.facebook.com/v27.0"  # for tokens from "API setup with Unified login"
+UPLOAD_URL = "https://rupload.facebook.com/ig-api-upload/v27.0"  # where Reels are sent; same version as above
 INSTAGRAM_USERNAME = ""  # only needed if your token can reach more than one account
 
 # Slide colours; club colours are in clubs.py

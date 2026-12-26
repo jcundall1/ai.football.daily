@@ -1,0 +1,86 @@
+name: Player Reel
+on:
+  schedule:
+    # Tuesdays, UK time, once Monday's games are in. The first run that works posts; the rest do nothing.
+    - cron: "7,37 12-13 * * 2"
+      timezone: "Europe/London"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Post to Instagram, or save the first totals (untick to only look)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+concurrency: daily-post  # shared with the other posts, so no two ever save to the repository at once
+
+jobs:
+  players:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false  # only the steps that save to the repository get write access
+      - name: Is there anything to do?
+        id: ready
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then python3 -m bot.ready players >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+        env:
+          AUTOPLAYERS: ${{ vars.AUTOPLAYERS }}
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.ready.outputs.go == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-reel.lock
+      - run: 'pip install --require-hashes --only-binary :all: -r requirements-reel.lock'
+        if: steps.ready.outputs.go == 'true'
+      - name: Show what the data includes
+        if: github.event_name == 'workflow_dispatch'
+        run: python -m bot.players check
+        env:
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+      - name: Build the Reel
+        if: steps.ready.outputs.go == 'true'
+        run: python -m bot.players build
+        env:
+          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+      - name: Keep the video and slides to look at
+        if: steps.ready.outputs.go == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: player-reel
+          path: build/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Put the slides online for Instagram to fetch
+        # Scheduled runs only get this far when the AUTOPLAYERS variable is "on"
+        id: push
+        if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOPLAYERS == 'on') || inputs.publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p posts && if [ -d build/posts ]; then cp -R build/posts/. posts/; fi
+          git add posts
+          git diff --cached --quiet || { git commit -m "Add gameweek slides" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Publish to Instagram
+        if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOPLAYERS == 'on') || inputs.publish)
+        run: python -m bot.players publish --image-base "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SHA"
+        env:
+          SHA: ${{ steps.push.outputs.sha }}
+          INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
+      - name: Save the record and totals
+        env:
+          GH_TOKEN: ${{ github.token }}
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p posts && git add posts
+          git diff --cached --quiet || { git commit -m "Record player posts" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }

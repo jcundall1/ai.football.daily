@@ -6,13 +6,15 @@ import json
 import os
 import sys
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import config
 
-OVER = ("FINISHED", "AWARDED", "POSTPONED", "CANCELLED", "SUSPENDED")
+PLAYED = ("FINISHED", "AWARDED")
+COUNTS = "player-totals.json"  # in posts/: everyone's totals when the last player Reel went out
+OVER = PLAYED + ("POSTPONED", "CANCELLED", "SUSPENDED")
 
 
 def today(now=None):
@@ -32,8 +34,11 @@ def unfinished(matches, now):
     return [m for m in matches if local(m).date() == now.date() and m["status"] not in OVER]
 
 
-def fetch(now, token):
-    url = f"{config.DATA_URL}/competitions/PL/matches?dateFrom={now.date()}&dateTo={now.date() + timedelta(days=1)}"
+def fetch(now, token, back=0):
+    """Matches from `back` days ago to tomorrow, or the whole season if `back` is None."""
+    url = f"{config.DATA_URL}/competitions/PL/matches"
+    if back is not None:
+        url += f"?dateFrom={now.date() - timedelta(days=back)}&dateTo={now.date() + timedelta(days=1)}"
     with urllib.request.urlopen(urllib.request.Request(url, headers={"X-Auth-Token": token}), timeout=30) as reply:
         return json.load(reply)["matches"]
 
@@ -57,7 +62,67 @@ def decide(now, posts, publishing, token, fetch=fetch):
     return (False, f"{len(left)} of today's matches not finished") if left else (True, "no matches left today")
 
 
+def reel_day(now=None):
+    """The table Reel goes out the morning after, so it covers yesterday."""
+    return (now or datetime.now(ZoneInfo(config.TIMEZONE))).date() - timedelta(days=1)
+
+
+def shown(posts):
+    """Matches that a published table Reel has already covered."""
+    return {game for file in Path(posts).glob("*/reel.json") for game in json.loads(file.read_text())["games"]}
+
+
+def new_games(matches, day, already):
+    """Ids of games from the three days up to `day` that no Reel has shown. None if nobody played on `day` itself."""
+    played = [(local(m).date(), m["id"]) for m in matches if m["status"] in PLAYED]
+    if day not in (when for when, _ in played):
+        return []
+    return [id for when, id in played if day - timedelta(days=2) <= when <= day and id not in already]
+
+
+def decide_reel(now, posts, publishing, token, fetch=fetch):
+    """(go, reason)"""
+    if not publishing or not token:
+        return False, "AUTOREEL is not on" if token else "no football-data.org key"
+    day = reel_day(now)
+    if (Path(posts) / str(day) / "reel.json").exists():
+        return False, "this Reel is already published"
+    try:
+        matches = fetch(now - timedelta(days=1), token, back=2)
+    except (OSError, ValueError, KeyError) as err:
+        return False, f"football-data.org failed ({type(err).__name__}), so trying again later"
+    count = len(new_games(matches, day, shown(posts)))
+    return count >= config.REEL_MIN_GAMES, f"{count} new games"
+
+
+def games_since(matches, saved, day):
+    """How many games were played after the date of the saved totals, up to `day`."""
+    return sum(m["status"] in PLAYED and date.fromisoformat(saved) < local(m).date() <= day for m in matches)
+
+
+def decide_players(now, posts, publishing, token, fetch=fetch):
+    """(go, reason)"""
+    if not publishing or not token:
+        return False, "AUTOPLAYERS is not on" if token else "no football-data.org key"
+    file = Path(posts) / COUNTS
+    if not file.exists():
+        return True, "saving the first totals"
+    try:
+        matches = fetch(now, token, back=None)
+    except (OSError, ValueError, KeyError) as err:
+        return False, f"football-data.org failed ({type(err).__name__}), so trying again later"
+    count = games_since(matches, json.loads(file.read_text())["date"], reel_day(now))
+    return count >= config.PLAYERS_MIN_GAMES, f"{count} games since the last player Reel"
+
+
 if __name__ == "__main__":
-    go, reason = decide(today(), "posts", os.environ.get("AUTOPOST") == "on", os.environ.get("FOOTBALL_DATA_TOKEN"))
+    key = os.environ.get("FOOTBALL_DATA_TOKEN")
+    clock = datetime.now(ZoneInfo(config.TIMEZONE))
+    if sys.argv[1:] == ["reel"]:
+        go, reason = decide_reel(clock, "posts", os.environ.get("AUTOREEL") == "on", key)
+    elif sys.argv[1:] == ["players"]:
+        go, reason = decide_players(clock, "posts", os.environ.get("AUTOPLAYERS") == "on", key)
+    else:
+        go, reason = decide(today(), "posts", os.environ.get("AUTOPOST") == "on", key)
     print(f"{'Going ahead' if go else 'Nothing to do yet'}: {reason}", file=sys.stderr)
     print(f"go={str(go).lower()}")
