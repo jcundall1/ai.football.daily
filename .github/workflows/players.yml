@@ -1,8 +1,8 @@
 name: Player Reel
 on:
   schedule:
-    # Tuesdays, UK time, once Monday's games are in. The first run that works posts; the rest do nothing.
-    - cron: "7,37 12-13 * * 2"
+    # Every day, UK time, but it only goes ahead on the three days after a gameweek ends. The first run that works posts.
+    - cron: "7,37 12-13 * * *"
       timezone: "Europe/London"
   workflow_dispatch:
     inputs:

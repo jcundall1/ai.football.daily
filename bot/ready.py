@@ -13,8 +13,9 @@ from zoneinfo import ZoneInfo
 from . import config
 
 PLAYED = ("FINISHED", "AWARDED")
-COUNTS = "player-totals.json"  # in posts/: everyone's totals, and the matches counted in them
-OVER = PLAYED + ("POSTPONED", "CANCELLED", "SUSPENDED")
+COUNTS = "player-totals.json"  # in posts/: everyone's totals, the matches counted in them and the Reels still to post
+OFF = ("POSTPONED", "CANCELLED", "SUSPENDED")
+OVER = PLAYED + OFF
 
 
 def today(now=None):
@@ -95,17 +96,45 @@ def decide_reel(now, posts, publishing, token, fetch=fetch):
     return count >= config.REEL_MIN_GAMES, f"{count} new games"
 
 
-def uncounted(matches, games, day):
-    """Matches played up to `day` that aren't in the saved totals, oldest first."""
-    found = [m for m in matches if m["status"] in PLAYED and local(m).date() <= day and m["id"] not in games]
+def gameweek(match):
+    return match.get("matchday") or 0
+
+
+def gameweek_over(matches, day):
+    """The last gameweek with nothing left to play by the end of `day`, or 0. Games put back to a later date don't hold it up."""
+    over = 0
+    for number in {gameweek(m) for m in matches} - {0}:
+        games = [m for m in matches if gameweek(m) == number]
+        played = [m for m in games if m["status"] in PLAYED and local(m).date() <= day]
+        if 2 * len(played) <= len(games):  # not started, or only a game that was brought forward
+            continue
+        soon = max(local(m).date() for m in played) + timedelta(days=7)
+        if not any(m not in played and m["status"] not in OFF and local(m).date() <= soon for m in games):
+            over = max(over, number)
+    return over
+
+
+def uncounted(matches, games, day, last):
+    """Matches played up to `day`, in gameweeks up to `last`, that aren't in the saved totals. Oldest first."""
+    found = [m for m in matches if m["status"] in PLAYED and local(m).date() <= day and gameweek(m) <= last and m["id"] not in games]
     return sorted(found, key=lambda m: (m["utcDate"], m["id"]))
+
+
+def reels_left(matches, saved, day):
+    """The player Reels still to post for the last gameweek. None once the next one starts, as they'd be out of date."""
+    left = (saved.get("latest") or {}).get("todo", [])
+    begun = any(gameweek(m) > saved["gameweek"] and m["status"] not in OFF
+                and date.fromisoformat(saved["date"]) < local(m).date() <= day for m in matches)
+    return [] if begun else left
 
 
 def decide_players(now, posts, publishing, token, fetch=fetch):
     """(go, reason)"""
     if not publishing or not token:
         return False, "AUTOPLAYERS is not on" if token else "no football-data.org key"
-    file = Path(posts) / COUNTS
+    day, file = reel_day(now), Path(posts) / COUNTS
+    if (Path(posts) / str(day) / "players.json").exists():
+        return False, "today's player Reel is already published"
     saved = json.loads(file.read_text()) if file.exists() else {}
     if not saved.get("complete"):
         return True, "still counting earlier matches"
@@ -113,8 +142,10 @@ def decide_players(now, posts, publishing, token, fetch=fetch):
         matches = fetch(now, token, back=None)
     except (OSError, ValueError, KeyError) as err:
         return False, f"football-data.org failed ({type(err).__name__}), so trying again later"
-    count = len(uncounted(matches, saved["games"], reel_day(now)))
-    return count >= config.PLAYERS_MIN_GAMES, f"{count} games since the last player Reel"
+    over, left = gameweek_over(matches, day), reels_left(matches, saved, day)
+    if over > saved["gameweek"]:
+        return True, f"gameweek {over} is over"
+    return bool(left), f"{len(left)} Reels left for gameweek {saved['gameweek']}"
 
 
 if __name__ == "__main__":

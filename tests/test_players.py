@@ -1,13 +1,15 @@
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 import requests
+from PIL import Image, ImageDraw
 
-from bot import config, gameweek, highlightly, instagram, players, ready, standings
+from bot import cards, config, gameweek, highlightly, instagram, players, ready, standings
 from bot.players import Entry
 from bot.standings import NotReady
+from bot.video import LEFT, RIGHT
 from test_reel import CLUBS, match
 
 LAST, DAY = date(2026, 12, 21), date(2026, 12, 28)
@@ -35,16 +37,16 @@ def figures(matches):
 
 
 def saved():
-    return {"date": str(LAST), "season": None, "complete": True, "games": list(range(10)), "players": figures(season()[:10])}
+    return {"date": str(LAST), "season": None, "complete": True, "gameweek": 16, "games": list(range(10)), "players": figures(season()[:10])}
 
 
 def compare(matches=None):
-    recent = ready.uncounted(matches or season(), saved()["games"], DAY)
+    recent = ready.uncounted(matches or season(), saved()["games"], DAY, 38)
     return players.compare(saved(), figures(recent), recent), recent
 
 
 def boards(matches=None):
-    return {b.title: b for b in players.make_boards(compare(matches)[0])}
+    return {title: players.make_board(title, entries) for title, entries in compare(matches)[0].items()}
 
 
 def entry(name, before, added=0, club="Arsenal"):
@@ -79,7 +81,8 @@ def test_totals_before_and_after():
     assert {(e.before, e.added) for e in found["Most assists"].new} == {(3, 2)}
     sheets = found["Clean sheets"]
     assert {(e.before, e.added) for e in sheets.new} == {(1, 0)}
-    assert sheets.new[0].name.startswith("Keeper") and sheets.new[0].detail == sheets.new[0].club
+    assert sheets.new[0].name.startswith("Keeper") and sheets.new[0].detail == f"Goalkeeper, {sheets.new[0].club}"
+    assert goals.new[0].detail == goals.new[0].club
 
 
 def test_later_games_are_ignored_and_two_games_are_counted():
@@ -100,26 +103,55 @@ def test_a_new_season_starts_from_nothing(tmp_path):
     assert not now["complete"] and not now["games"] and not now["players"] and now["season"] == 2
 
 
-def test_every_moment_can_be_drawn():
+@pytest.mark.parametrize("skip, title", enumerate(players.COLUMNS))
+def test_every_moment_can_be_drawn(skip, title):
     long = [entry(f"Konstantinos Tzolakis-Longname {n}", 20 - n, n % 3, club) for n, club in enumerate(CLUBS[:14])]
-    found = [players.make_board(title, long[k:] + [entry("Arriving", 0, 30)]) for k, title in
-             enumerate(("Most goals", "Most assists", "Clean sheets"))]
-    video = players.PlayerReel(found, "28 December 2026")
-    assert 25 < video.length < 32 and video.cover < video.starts[1]
+    video = players.PlayerReel(players.make_board(title, long[skip:] + [entry("Arriving", 0, 30)]), "28 December 2026", 16, 17)
+    assert 12 < video.length < 15 and video.cover < video.end_at
     for step in range(int(video.length * 4) + 1):
         assert video.frame(min(step / 4, video.length)).size == (1080, 1920)
+
+
+def reel(title, rows, before=16, after=17):
+    return players.PlayerReel(players.make_board(title, rows), "28 December 2026", before, after)
+
+
+def test_words_on_screen():
+    rows = [entry("Erling Haaland", 9, 2)] + [entry(f"P{n}", 7, 0) for n in range(3)]
+    video = reel("Most goals", rows)
+    assert video.words(0, 6) == ("Who can catch Haaland?", "Most goals at the end of gameweek 16")
+    assert video.words(3, 6) == ("Most goals", "Goals scored this gameweek")
+    assert video.words(6, 6) == ("Most goals", "At the end of gameweek 17")
+    level = reel("Clean sheets", rows[1:], 16, 18)
+    assert level.words(0, 6)[0] == "Which keeper will finish top?" and level.words(3, 6)[1] == "Goalkeepers' clean sheets since gameweek 16"
+    assert level.words(6, 6) == ("Clean sheets", "Goalkeepers at the end of gameweek 18")
+
+
+def test_text_keeps_its_size():
+    """Long names shouldn't make one Reel's headings smaller than another's."""
+    draw = ImageDraw.Draw(Image.new("RGB", (9, 9)))
+
+    def fits(words, size):
+        return draw.textlength(words, font=cards.font("Black", size)) <= RIGHT - LEFT
+    assert all(fits(line, 138) for title in players.LAST_WORDS.values() for line in (title, "after every", "gameweek.", "matchday."))
+    for name in ("Dominic Calvert-Lewin", "Bart Verbruggen", "João Pedro", "Micky van de Ven", "Alisson"):
+        assert fits(f"Who can catch {players.surname(name)}?", 64)
+    assert [players.surname(n) for n in ("João Pedro", "Alisson", "Erling Haaland")] == ["João Pedro", "Alisson", "Haaland"]
+    assert all(fits(words, 64) for words in players.QUESTION.values()) and fits("Who's moving up?", 104)
+    assert draw.textlength("Goalkeepers' clean sheets this gameweek", font=cards.font("Medium", 44)) <= RIGHT - LEFT
+    assert all(draw.textlength(t, font=cards.font("Black", 104)) <= cards.WIDTH for t in gameweek.TITLES.values())
 
 
 def test_caption():
     leader = entry("Bruno Fernandes", 9, 2, "Man United")
     rows = [leader] + [entry(f"P{n}", 8, 0) for n in range(3)] + [entry("Newcomer", 0, 9, "Leeds")]
-    video = players.PlayerReel([players.make_board("Most goals", rows), players.make_board("Clean sheets", rows[1:] + [entry("P9", 9)])],
-                               "28 December 2026")
-    lines = players.make_caption(video).split("\n")
-    assert lines[0] == "Premier League goals and clean sheets, 28 December 2026"
+    lines = players.make_caption(reel("Most goals", rows)).split("\n")
+    assert lines[0] == "Premier League top scorers at the end of gameweek 17"
     assert "Most goals: Bruno Fernandes (11)" in lines and "New to the list: Newcomer" in lines
-    assert "Most clean sheets: P9 and Newcomer (9)" in lines
+    assert "Who can catch Bruno Fernandes?" in lines
     assert lines[-1].startswith("#PremierLeague #MUFC") and len(lines[-1].split()) <= config.MAX_HASHTAGS
+    lines = players.make_caption(reel("Clean sheets", rows[1:] + [entry("P9", 9)])).split("\n")
+    assert "Clean sheets: P9 and Newcomer (9)" in lines and "Which keeper will finish top?" in lines
 
 
 def test_when_it_goes_ahead(tmp_path):
@@ -130,16 +162,22 @@ def test_when_it_goes_ahead(tmp_path):
             assert back is None
             if error:
                 raise error
-            return matches or season()
+            return matches or one_leg()
         return ready.decide_players(now, tmp_path, on, token, fetch)[0]
     assert not go(on=False) and not go(token="")
     assert go()  # nothing saved yet
     (tmp_path / ready.COUNTS).write_text(json.dumps({**saved(), "complete": False}))
-    assert go(matches=season()[:10])
+    assert go(matches=one_leg()[:10])
     (tmp_path / ready.COUNTS).write_text(json.dumps(saved()))
-    assert go() and not go(matches=season()[:17]) and not go(error=OSError())
-    (tmp_path / ready.COUNTS).write_text(json.dumps({**saved(), "games": list(range(40))}))
+    assert go() and not go(matches=one_leg()[:17] + unplayed(17)) and not go(error=OSError())
+    (tmp_path / ready.COUNTS).write_text(json.dumps({**saved(), "gameweek": 17}))
     assert not go()
+    queued = {**saved(), "gameweek": 17, "date": str(DAY), "latest": {"todo": ["Clean sheets"]}}
+    (tmp_path / ready.COUNTS).write_text(json.dumps(queued))
+    assert go()
+    (tmp_path / str(DAY)).mkdir()
+    (tmp_path / str(DAY) / "players.json").write_text("{}")
+    assert not go()  # one a day
 
 
 class Stats:
@@ -198,7 +236,12 @@ def bot(tmp_path, monkeypatch):
 
 def one_leg():
     """As season(), but with the second round the other way round, as each pairing only happens once at each ground."""
-    return season()[:10] + [match(20 + n, "2026-12-27", a, h, 2, 1) for n, (h, a) in enumerate(PAIRS)]
+    return [{**m, "matchday": 16} for m in season()[:10]] + [
+        {**match(20 + n, "2026-12-27", a, h, 2, 1), "matchday": 17} for n, (h, a) in enumerate(PAIRS)]
+
+
+def unplayed(*numbers, day="2026-12-29", status="TIMED", week=17):
+    return [{**match(100 + n, day, *PAIRS[n % 10], None, None, status), "matchday": week} for n in numbers]
 
 
 def test_catching_up_over_two_days_then_the_first_reel(bot, capsys):
@@ -226,7 +269,7 @@ def test_catching_up_over_two_days_then_the_first_reel(bot, capsys):
     bot.run("publish")
     bot.run("publish")
     (urls, caption), = bot.slides
-    assert len(bot.reels) == 1 and caption.startswith("Premier League gameweek round-up: 27 Dec\n")
+    assert len(bot.reels) == 1 and caption.startswith("Premier League gameweek round-up: Gameweek 17, 27 Dec\n")
     assert urls == [f"https://x/sha/posts/2026-12-28/gameweek/0{n}.jpg" for n in range(2)] + ["https://x/sha/assets/follow.jpg"]
     assert all((bot.out / u.split("sha/")[1]).exists() for u in urls[:-1])
     record = json.loads((bot.posts / str(DAY) / "players.json").read_text())
@@ -235,7 +278,61 @@ def test_catching_up_over_two_days_then_the_first_reel(bot, capsys):
     assert after["date"] == str(DAY) and len(after["games"]) == 20
     assert sum(p[2] for p in after["players"].values()) == 60  # every goal of both rounds, once
     bot.run("build")
-    assert [f.name for f in bot.out.iterdir()] == ["posts"]  # nothing new, and nothing old left to publish
+    assert [f.name for f in bot.out.iterdir()] == ["posts"]  # one a day, and nothing old left to publish
+
+    bot.stats = Stats([], allowed=0)  # the others need no more requests
+    captions = [bot.reels[0][1]]
+    for later in (1, 2, 3):
+        bot.day = DAY + timedelta(days=later)
+        bot.run("build")
+        bot.run("publish")
+        bot.run("publish")
+        captions = [r[1] for r in bot.reels]
+        assert len(captions) == min(later + 1, 3) and len(bot.slides) == 1
+    assert [c.split("\n")[0] for c in captions] == [
+        f"Premier League {kind} at the end of gameweek 17" for kind in ("top scorers", "most assists", "goalkeepers with the most clean sheets")]
+    assert bot.kept()["players"] == after["players"] and bot.kept()["latest"]["todo"] == []
+
+
+def test_reels_left_over_are_dropped_when_the_next_gameweek_starts(bot):
+    bot.run("catchup")
+    bot.run("build")
+    bot.run("publish")
+    bot.matches = one_leg() + unplayed(0, day="2026-12-30", week=18)
+    bot.day = DAY + timedelta(days=1)
+    assert ready.reels_left(bot.matches, bot.kept(), bot.day) == ["Most assists", "Clean sheets"]
+    bot.day = DAY + timedelta(days=2)
+    bot.run("build")
+    assert len(bot.reels) == 1 and not (bot.out / "players.json").exists()
+
+
+def test_taking_gains_away_gives_the_old_totals():
+    old, gained = figures(season()[:10]), figures(season()[10:20])
+    now = json.loads(json.dumps(old))
+    players.add(now, gained)
+    assert players.take_away(now, gained) == {**{k: [*now[k][:2], 0, 0, 0] for k in now}, **{k: [*now[k][:2], *v[2:]] for k, v in old.items()}}
+
+
+def test_when_a_gameweek_is_over():
+    done = one_leg()
+    assert ready.gameweek_over(done, DAY) == 17 and ready.gameweek_over(done, LAST) == 16 and ready.gameweek_over([], DAY) == 0
+    assert ready.gameweek_over(done[:19] + unplayed(19), DAY) == 16  # one still to play
+    assert ready.gameweek_over(done[:19] + unplayed(19, status="POSTPONED"), DAY) == 17
+    assert ready.gameweek_over(done[:19] + unplayed(19, day="2027-02-10"), DAY) == 17
+    early = [{**match(90, "2026-12-27", *PAIRS[0], 1, 0), "matchday": 25}] + unplayed(*range(9), day="2027-02-20", week=25)
+    assert ready.gameweek_over(done + early, DAY) == 17  # a game brought forward doesn't finish its gameweek
+    assert 90 not in [m["id"] for m in ready.uncounted(done + early, [], DAY, 17)]
+
+
+def test_nothing_is_built_until_the_gameweek_is_over(bot, capsys):
+    bot.matches = one_leg()[:19] + unplayed(19)
+    bot.run("catchup")
+    assert bot.kept()["games"] == list(range(10)) and bot.kept()["complete"] and bot.kept()["gameweek"] == 16
+    bot.run("build")
+    assert "No gameweek has finished since gameweek 16" in capsys.readouterr().out and not (bot.out / "players.json").exists()
+    bot.matches = one_leg()
+    bot.run("build")
+    assert (bot.out / "players.json").exists()
 
 
 def test_one_bad_match_holds_up_the_week(bot):

@@ -12,8 +12,9 @@ After the day's last match, the bot collects the latest data, draws a set of sli
 - **Fixtures:** the next day's matches, with UK kick-off times and TV channels
 - **News:** short summaries, only on days with no match data
 - **Table Reel:** the morning after, a short video that adds each result to the league table and shows who moved
-- **Player Reel:** once a week, a short video of the leaders for goals, assists and goalkeepers' clean sheets, and who moved
-- **Gameweek slides:** posted with the player Reel, listing everyone who scored, assisted or kept a clean sheet
+- **Player Reels:** after each gameweek, short videos of the leaders for goals, assists and goalkeepers' clean sheets, and who
+  moved, one a day
+- **Gameweek slides:** posted with the first player Reel, listing everyone who scored, assisted or kept a clean sheet
 
 ## How it works
 

@@ -1,7 +1,8 @@
-"""The player Reel, and slides to go with it: this week's goals, assists and clean sheets, and who they moved up.
+"""The player Reels: goals, assists and clean sheets after each gameweek, and who they moved up. One goes out a day,
+the first with slides of everyone who gained something.
 
-Runs once a week. Totals are added up match by match and saved, so each match is only looked up once:
-`python -m bot.players catchup` counts the matches so far, then `build` and `publish` run every week.
+Totals are added up match by match and saved, so each match is only looked up once: `python -m bot.players catchup`
+counts the matches so far, then `build` and `publish` run after each gameweek.
 """
 import argparse
 import json
@@ -9,7 +10,7 @@ import os
 import shutil
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -22,6 +23,10 @@ from .video import H, INK, LEFT, RIGHT, TOP, W, WHITE, ease, shirt, smooth
 
 SLIDES = "gameweek.json"  # the record of the slides
 COLUMNS = {"Most goals": 2, "Most assists": 3, "Clean sheets": 4}  # in a saved player: name, club, then these
+GAINED = {"Most goals": "Goals scored", "Most assists": "Assists made", "Clean sheets": "Goalkeepers' clean sheets"}
+QUESTION = {"Most goals": "Who'll be top scorer?", "Most assists": "Who'll make the most?", "Clean sheets": "Which keeper will finish top?"}
+LAST_WORDS = {"Most goals": "Top scorers", "Most assists": "Most assists", "Clean sheets": "Top keepers"}
+BOTH_NAMES = {"João Pedro", "Igor Jesus"}  # known by both names, so never shortened to the second
 MAX_PROBLEMS = 5  # stop counting after this many matches with wrong figures, as something bigger is probably wrong
 
 
@@ -81,7 +86,7 @@ def load(posts, matches):
     file = Path(posts) / ready.COUNTS
     saved = json.loads(file.read_text()) if file.exists() else {}
     if not saved or saved["season"] != season_of(matches):
-        saved = {"date": None, "season": season_of(matches), "complete": False, "games": [], "players": {}}
+        saved = {"date": None, "season": season_of(matches), "complete": False, "gameweek": 0, "games": [], "players": {}}
     return saved
 
 
@@ -129,49 +134,59 @@ def compare(saved, gained, recent):
         found = results.get(club, [])
         return found[0] if len(found) == 1 else f"{club}, {len(found)} games"
 
-    def entry(key, column):
+    def entry(key, title, column):
         name, club = (gained.get(key) or saved["players"][key])[:2]
         before, added = (group[key][column] if key in group else 0 for group in (saved["players"], gained))
-        return Entry(name, club, before, added, club, latest(club))
+        detail = f"Goalkeeper, {club}" if title == "Clean sheets" else club
+        return Entry(name, club, before, added, detail, latest(club))
     everyone = sorted({*saved["players"], *gained})
-    return {title: [entry(key, column) for key in everyone] for title, column in COLUMNS.items()}
+    return {title: [entry(key, title, column) for key in everyone] for title, column in COLUMNS.items()}
 
 
-def make_boards(lists):
-    return [b for b in (make_board(title, entries) for title, entries in lists.items()) if b]
+def question(title, leaders, count):
+    """About the leader, if there is only one."""
+    level = sum(count(e) == count(leaders[0]) for e in leaders)
+    return f"Who can catch {leaders[0].name}?" if level == 1 else QUESTION[title]
+
+
+def surname(name):
+    return name if name in BOTH_NAMES else name.split(" ", 1)[-1]
 
 
 class PlayerReel(video.Video):
-    BEFORE, READ, MOVING, HOLD, NEW_NAMES = 1.6, 3.2, 1.1, 2.0, 1.2
+    # Seconds: old totals; what each player gained; new totals; changing places; the new order; more if there are new names
+    BEFORE, GAINED, READ, MOVING, HOLD, NEW_NAMES = 2.4, 1.8, 2.6, 1.1, 2.0, 1.2
 
-    def __init__(self, boards, date_label, period="this week's games"):
-        self.boards, self.date_label, self.period = boards, date_label, period
-        self.starts = [0]
-        for board in boards:
-            joined = any(e not in board.old for e in board.new)
-            self.starts.append(self.starts[-1] + self.BEFORE + self.READ + self.MOVING + self.HOLD
-                               + (self.NEW_NAMES if joined else 0))
-        self.end_at = self.starts[-1]
+    def __init__(self, board, date_label, before, after):
+        """`before` and `after` are gameweek numbers."""
+        self.board, self.date_label, self.weeks = board, date_label, (before, after)
+        joined = any(e not in board.old for e in board.new)
+        self.end_at = self.BEFORE + self.GAINED + self.READ + self.MOVING + self.HOLD + (self.NEW_NAMES if joined else 0)
         self.length = self.end_at + self.ENDING
-        self.cover = self.BEFORE + self.READ + self.MOVING + 1
-        self.LAST_WORDS = (("Goals, assists", "and clean", "sheets.") if any(b.title == "Most assists" for b in boards)
-                           else ("Goals and", "clean sheets,", "every week."))
+        self.cover = self.BEFORE + self.GAINED + self.READ + self.MOVING + 1
+        self.LAST_WORDS = (LAST_WORDS[board.title], "after every", "gameweek.")
+
+    def words(self, t, move_at):
+        """(title, line under it)"""
+        title, (before, after) = self.board.title, self.weeks
+        if t < self.BEFORE:
+            leaders = [replace(e, name=surname(e.name)) for e in self.board.old]
+            return question(title, leaders, lambda e: e.before), f"{title} at the end of gameweek {before}"
+        if t < move_at:
+            return title, f"{GAINED[title]} {'this gameweek' if after == before + 1 else f'since gameweek {before}'}"
+        return title, f"{'Goalkeepers at' if title == 'Clean sheets' else 'At'} the end of gameweek {after}"
 
     def table(self, image, draw, t):
-        number = max(n for n, start in enumerate(self.starts[:-1]) if t >= start)
-        board, t = self.boards[number], t - self.starts[number]
-        move_at = self.BEFORE + self.READ
+        board, move_at = self.board, self.BEFORE + self.GAINED + self.READ
         moved, settled = smooth((t - move_at) / self.MOVING), t >= move_at + self.MOVING
         old, new = {e: n for n, e in enumerate(board.old)}, {e: n for n, e in enumerate(board.new)}
 
-        text_fit(draw, (LEFT, TOP + 45), board.title, "Black", 104, RIGHT - LEFT, WHITE, "lm")
-        note = f"Before {self.period}" if t < self.BEFORE else (
-            f"{self.period[0].upper()}{self.period[1:]} added" if t < move_at else f"After {self.period}")
-        draw.text((LEFT, TOP + 128), note, font=font("Medium", 44), fill=WHITE, anchor="lm")
+        title, note = self.words(t, move_at)
+        text_fit(draw, (LEFT, TOP + 45), title, "Black", 104 if title == board.title else 64, RIGHT - LEFT, WHITE, "lm")
+        text_fit(draw, (LEFT, TOP + 128), note, "Medium", 44, RIGHT - LEFT, WHITE, "lm")
 
         top = TOP + 175
         step = min(118, (1510 - top) / max(len(old), len(new)))
-        best = board.new[0].total
 
         def climbed(entry):
             return old[entry] - new[entry] if entry in old and entry in new else 0
@@ -192,7 +207,7 @@ class PlayerReel(video.Video):
                 y = top + step * (old[entry] + (new[entry] - old[entry]) * moved)
             adding = entry.added > 0 and self.BEFORE <= t < move_at - 0.1
             climbing = climbed(entry) > 0 and t >= move_at - 0.1
-            self.row(image, draw, entry, y, step - 11, across, best, since=t - self.BEFORE - 0.2,
+            self.row(image, draw, entry, y, step - 11, across, since=t - self.BEFORE - self.GAINED,
                      lit=adding or climbing or entry in joining, game=adding or entry in joining,
                      new=entry in joining, arrow=climbing and settled, room=climbed(entry) > 0)
             if settled:
@@ -200,12 +215,11 @@ class PlayerReel(video.Video):
                 level = "=" if sum(e.total == entry.total for e in new) > 1 else ""
                 draw.text((LEFT + 80, y + (step - 11) / 2), f"{level}{place}", font=font("Medium", 42), fill=WHITE, anchor="rm")
 
-    def row(self, image, draw, entry, y, tall, across, best, since, lit, game, new, arrow, room):
+    def row(self, image, draw, entry, y, tall, across, since, lit, game, new, arrow, room):
         left, right, mid, colour = LEFT + 96 + across, RIGHT + across, y + tall / 2, INK if lit else WHITE
         count = entry.total if since >= 0 else entry.before
-        draw.rounded_rectangle((left, y, right, y + tall), 16, fill=WHITE if lit else config.PITCH[0])
-        if not lit:
-            draw.rounded_rectangle((left, y, max(left + 32, left + (right - left) * count / best), y + tall), 16, fill=INK)
+        if lit:
+            draw.rounded_rectangle((left, y, right, y + tall), 16, fill=WHITE)
         size = round(tall - 12)
         small = shirt(clubs.find(entry.club).home, size)
         image.paste(small, (left + 10, round(mid - size / 2)), small)
@@ -219,12 +233,13 @@ class PlayerReel(video.Video):
             x += wide + 32
         text_fit(draw, (x, lower), entry.game if game else entry.detail, "Medium", 30, right - x - 190, colour, "lm")
 
+        if game:  # what was gained shows beside the old total first, so both can be read before it changes
+            wide = draw.textlength(str(entry.total), font=font("Black", 62))
+            draw.text((right - 56 - wide, mid), f"+{entry.added}", font=font("Black", 44), fill=INK, anchor="rm")
         if game and since >= 0:  # the new total jumps in size inside a green box
-            wide = draw.textlength(str(count), font=font("Black", 62))
             draw.rounded_rectangle((right - 38 - wide, y + 8, right - 14, y + tall - 8), 12, fill=config.PITCH[0])
             grown = round(62 * (1 + 0.3 * (1 - ease(since / 0.35))))
             draw.text((right - 26 - wide / 2, mid), str(count), font=font("Black", grown), fill=WHITE, anchor="mm")
-            draw.text((right - 56 - wide, mid), f"+{entry.added}", font=font("Black", 44), fill=INK, anchor="rm")
         else:
             draw.text((right - 26, mid), str(count), font=font("Black", 62), fill=colour, anchor="rm")
         if arrow:
@@ -233,20 +248,18 @@ class PlayerReel(video.Video):
 
 
 def make_caption(reel):
-    """The first line must differ every week: it's how a re-run recognises a Reel that already went out."""
-    names = {"Most goals": "goals", "Most assists": "assists", "Clean sheets": "clean sheets"}
-    kinds = [names[b.title] for b in reel.boards]
-    lines = [f"Premier League {', '.join(kinds[:-1])}{' and ' if kinds[1:] else ''}{kinds[-1]}, {reel.date_label}", ""]
-    for board, kind in zip(reel.boards, kinds):
-        first = [e for e in board.new if e.total == board.new[0].total]
-        who = " and ".join(e.name for e in first) if len(first) < 3 else f"{len(first)} level"
-        lines.append(f"Most {kind}: {who} ({first[0].total})")
-        joined = [e.name for e in board.new if e not in board.old]
-        if joined:
-            lines.append(f"New to the list: {', '.join(joined)}")
-    found = dict.fromkeys(e.club for places in zip(*(b.new for b in reel.boards)) for e in places)
-    tags = config.HASHTAGS + [clubs.TAGS[c] for c in found if c in clubs.TAGS]
-    return "\n".join(lines + ["", "Who will finish top?", "", " ".join(tags[:config.MAX_HASHTAGS])])
+    """The first line must be the same whenever it's built, but differ from every other Reel: a re-run uses it to
+    recognise one that already went out."""
+    title, new = reel.board.title, reel.board.new
+    kind = {"Most goals": "top scorers", "Most assists": "most assists", "Clean sheets": "goalkeepers with the most clean sheets"}[title]
+    first = [e for e in new if e.total == new[0].total]
+    who = " and ".join(e.name for e in first) if len(first) < 3 else f"{len(first)} players level"
+    lines = [f"Premier League {kind} at the end of gameweek {reel.weeks[1]}", "", f"{title}: {who} ({first[0].total})"]
+    joined = [e.name for e in new if e not in reel.board.old]
+    if joined:
+        lines.append(f"New to the list: {', '.join(joined)}")
+    tags = config.HASHTAGS + [clubs.TAGS[c] for c in dict.fromkeys(e.club for e in new) if c in clubs.TAGS]
+    return "\n".join(lines + ["", question(title, new, lambda e: e.total), "", " ".join(tags[:config.MAX_HASHTAGS])])
 
 
 def season_matches():
@@ -254,9 +267,14 @@ def season_matches():
 
 
 def catch_up(args, matches, day, file):
-    """Counts the matches from more than a week ago, so the first Reel can show the week since. Can take a few days."""
-    saved, until = load(args.posts, matches), day - timedelta(days=7)
-    wanted = ready.uncounted(matches, saved["games"], until)
+    """Counts every gameweek before the latest one, so the first Reel can show that one. Can take a few days."""
+    saved, over = load(args.posts, matches), ready.gameweek_over(matches, day)
+    started = any(m["status"] in ready.PLAYED and ready.local(m).date() <= day and ready.gameweek(m) == over + 1 for m in matches)
+    last = over if started else max(over - 1, 0)
+
+    def waiting():
+        return ready.uncounted(matches, saved["games"], day, last)
+    wanted = waiting()
     file.parent.mkdir(parents=True, exist_ok=True)
 
     def save():
@@ -267,10 +285,10 @@ def catch_up(args, matches, day, file):
         saved["games"].append(match["id"])
         save()  # every time, so a run that is stopped loses nothing
     problems = count(wanted, matches, done)
-    left = len(ready.uncounted(matches, saved["games"], until))
-    saved.update(date=str(until), complete=not left)
+    left = len(waiting())
+    saved.update(date=str(day), gameweek=last, complete=not left)
     save()
-    print(f"Counted {len(saved['games'])} matches, {left} still to do")
+    print(f"Counted {len(saved['games'])} matches, {left} still to do up to gameweek {last}")
     for problem in problems:
         print(f"- {problem}")
     for title, column in COLUMNS.items():
@@ -281,7 +299,7 @@ def catch_up(args, matches, day, file):
 def catchup(args):
     matches, day = season_matches(), ready.reel_day()
     if load(args.posts, matches)["complete"]:
-        print("Already up to date. The weekly run counts new matches")
+        print("Already up to date. New matches are counted after each gameweek")
         return
     catch_up(args, matches, day, Path(args.posts) / ready.COUNTS)
 
@@ -295,35 +313,57 @@ def build(args):
     saved = load(args.posts, matches)
     if not saved["complete"]:
         return catch_up(args, matches, day, folder / ready.COUNTS)
-    recent = ready.uncounted(matches, saved["games"], day)
-    if len(recent) < config.PLAYERS_MIN_GAMES:
-        print(f"{len(recent)} games since the last totals, so there is no player Reel")
+    if (Path(args.posts) / str(day) / "players.json").exists():
+        print("Today's player Reel is already published")
         return
-    gained = {}
-    problems = count(recent, matches, lambda match, players: add(gained, players))
-    if problems:  # everyone must be right, so one bad match holds up the whole week
-        raise NotReady("; ".join(problems))
-    lists = compare(saved, gained, recent)
-    build_reel(lists, recent, saved, day, folder)
-    build_slides(lists, recent, day, folder)
-    add(saved["players"], gained)
-    saved.update(date=str(day), games=saved["games"] + [m["id"] for m in recent])
+    over = ready.gameweek_over(matches, day)
+    finished = over > saved["gameweek"]
+    if finished:
+        recent, gained = ready.uncounted(matches, saved["games"], day, over), {}
+        problems = count(recent, matches, lambda match, players: add(gained, players))
+        if problems:  # everyone must be right, so one bad match holds up the whole gameweek
+            raise NotReady("; ".join(problems))
+        games = [m["id"] for m in recent]
+        add(saved["players"], gained)
+        # Kept so that the other Reels can be made on the days after without looking anything up again
+        saved["latest"] = {"after": saved["gameweek"], "gained": gained, "games": games, "todo": list(COLUMNS)}
+        saved.update(date=str(day), gameweek=over, games=saved["games"] + games)
+    elif not ready.reels_left(matches, saved, day):
+        print(f"No gameweek has finished since gameweek {saved['gameweek']}, so there is no player Reel")
+        return
+
+    latest = saved["latest"]
+    recent = [m for m in matches if m["id"] in latest["games"]]
+    lists = compare({"players": take_away(saved["players"], latest["gained"])}, latest["gained"], recent)
+    folder.mkdir(parents=True, exist_ok=True)
+    build_reel(lists, saved, day, folder)
+    if finished:
+        build_slides(lists, recent, day, folder)
     (folder / ready.COUNTS).write_text(json.dumps(saved, ensure_ascii=False))
 
 
-def build_reel(lists, recent, saved, day, folder):
-    folder.mkdir(parents=True, exist_ok=True)
-    boards = make_boards(lists)
-    if not any(b.title != "Clean sheets" for b in boards):
-        print("No Reel this week: too few players had scored before these matches to show who moved")
+def take_away(players, gained):
+    """The totals as they were before these gains."""
+    return {key: [*row[:2], *(a - b for a, b in zip(row[2:], gained[key][2:]))] if key in gained else row
+            for key, row in players.items()}
+
+
+def build_reel(lists, saved, day, folder):
+    """Makes the next Reel of the gameweek and crosses it off, along with any before it that can't be shown."""
+    latest = saved["latest"]
+    while latest["todo"]:
+        board = make_board(latest["todo"][0], lists[latest["todo"].pop(0)])
+        if board:
+            break
+    else:
+        print("No Reel today: too few players were on the lists before these matches to show who moved")
         return
-    this_week = date.fromisoformat(saved["date"]) >= day - timedelta(days=7)
-    reel = PlayerReel(boards, f"{day.day} {day:%B %Y}", "this week's games" if this_week else "the latest games")
+    reel = PlayerReel(board, f"{day.day} {day:%B %Y}", latest["after"], saved["gameweek"])
     reel.save(folder / "players.mp4")
     (folder / "players.json").write_text(json.dumps({
-        "date": str(day), "caption": make_caption(reel), "games": [m["id"] for m in recent],
+        "date": str(day), "caption": make_caption(reel), "games": latest["games"],
         "cover": round(reel.cover * 1000), "media_id": None}, indent=2, ensure_ascii=False))
-    print(f"Built a {reel.length:.0f}-second Reel: {', '.join(b.title for b in boards)}")
+    print(f"Built a {reel.length:.0f}-second Reel: {board.title}. Still to come: {', '.join(latest['todo']) or 'none'}")
 
 
 def build_slides(lists, recent, day, folder):

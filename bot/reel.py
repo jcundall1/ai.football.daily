@@ -61,7 +61,7 @@ class TableReel(video.Video):
         else:
             climbers = any(self.climbed(club) > 0 for club in self.new)
             title = "Who's moving up?" if climbers and t < self.settle_at else "League table"
-            text_fit(draw, (LEFT, TOP + 50), title, "Black", 96, RIGHT - LEFT, WHITE, "lm")
+            text_fit(draw, (LEFT, TOP + 50), title, "Black", 104, RIGHT - LEFT, WHITE, "lm")
         for x, label in ((PLAYED, "Played"), (DIFFERENCE, "GD"), (POINTS, "Pts")):
             draw.text((x, FIRST_ROW - 26), label, font=font("Medium", 30), fill=WHITE, anchor="rm")
         draw.rectangle((0, FIRST_ROW + 17 * STEP, W, FIRST_ROW + 20 * STEP), fill=INK)
@@ -113,8 +113,8 @@ class TableReel(video.Video):
         draw.rounded_rectangle((LEFT + slide, y - 58, RIGHT + slide, y + 58), 22, fill=WHITE)
         for kit, x in zip(clubs.kits(*sides), (LEFT + 14, RIGHT - 14 - 96)):
             image.paste(shirt(kit, 96), (x + slide, y - 48), shirt(kit, 96))
-        size = 44
-        while max(draw.textlength(c.name, font=font("Black", size)) for c in sides) > 232:
+        size = 44  # the same for every game, so it's set by the longest name in the Reel
+        while max(draw.textlength(name, font=font("Black", size)) for g in self.games for name in (g.home, g.away)) > 232:
             size -= 1
         draw.text((LEFT + 120 + slide, y), sides[0].name, font=font("Black", size), fill=INK, anchor="lm")
         draw.text((RIGHT - 120 + slide, y), sides[1].name, font=font("Black", size), fill=INK, anchor="rm")

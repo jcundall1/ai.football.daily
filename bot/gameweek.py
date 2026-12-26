@@ -10,7 +10,7 @@ from .standings import NotReady
 
 ONE_COLUMN, PER_COLUMN = 7, 13  # up to 7 names get large rows; more go in two columns of up to 13
 TOP, GAP = 190, 24
-TITLES = {"Most goals": "New goals", "Most assists": "New assists", "Clean sheets": "New clean sheets"}
+TITLES = {"Most goals": "New goals", "Most assists": "New assists", "Clean sheets": "Keeper clean sheets"}
 
 
 def period(matches):
@@ -84,7 +84,7 @@ def render(found, note, folder):
 
 def make_caption(found, note):
     """The first line must differ every week: it's how a re-run recognises a post that already went out."""
-    kinds = {"Most goals": "Goals", "Most assists": "Assists", "Clean sheets": "Clean sheets"}
+    kinds = {"Most goals": "Goals", "Most assists": "Assists", "Clean sheets": "Goalkeeper clean sheets"}
     lines, featured = [f"Premier League gameweek round-up: {note}"], []
     for title, entries in found.items():
         several = [e for e in entries if e.added > 1]

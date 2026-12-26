@@ -22,7 +22,6 @@ MIN_STORIES = 1  # fewer verified stories than this: skip the day
 MIN_PUBLISHERS = 2  # every fact must be reported by at least this many different publishers
 
 REEL_MIN_GAMES = 2  # the table Reel waits until there are this many new games to show
-PLAYERS_MIN_GAMES = 8  # the player Reel waits for most of a round since the last one
 
 CLAUDE_ATTEMPTS = 2  # most times a day that news may be written with Claude, manual tests included
 MODEL = "claude-opus-5-6"
