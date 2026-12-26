@@ -1,0 +1,40 @@
+{
+  "caption": "Premier League talking point, 26 December 2026\nWas it right to make Liverpool's Joe Gomez leave the pitch before Hull's goal?\n\nTell us in the comments.\n\nQuestion written with AI.\n\n#PremierLeague #LFC #HCAFC",
+  "images": [
+    "00.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:055babdff7f9ee00",
+    "news:09470390073d3e0b",
+    "news:242109e3698e3627",
+    "news:26857f2f3c65ee33",
+    "news:573e15da949b0d06",
+    "news:bd9179facc6ec3b0",
+    "news:d2a4bc06df6a890c",
+    "news:de650321d9f5655e",
+    "news:e614a84303a779ad"
+  ],
+  "scheduled": false,
+  "media_id": null,
+  "stories": [
+    {
+      "headline": "Was it right to make Liverpool's Joe Gomez leave the pitch before Hull's goal?",
+      "category": "Talking point",
+      "source_ids": [
+        1,
+        9,
+        18,
+        19,
+        22,
+        31,
+        40,
+        53,
+        55
+      ],
+      "player": null,
+      "returning": false
+    }
+  ],
+  "ai": true
+}
