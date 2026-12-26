@@ -1,12 +1,14 @@
 import json
+import sys
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
 import requests
 from PIL import Image, ImageDraw
 
-from bot import cards, config, gameweek, highlightly, instagram, players, ready, standings
+from bot import cards, config, gameweek, highlightly, instagram, players, ready, standings, stats
 from bot.players import Entry
 from bot.standings import NotReady
 from bot.video import LEFT, RIGHT
@@ -97,6 +99,30 @@ def test_a_player_who_moves_keeps_the_total_at_the_new_club():
     assert totals == {"1": ["A", "Arsenal", 4, 1, 0]}
 
 
+def test_another_service_can_take_over(tmp_path, monkeypatch):
+    """A new service only has to answer three questions. Its player ids differ, so the season is counted again."""
+    class Client(stats.Source):
+        def games(self, season):
+            return {(home, away): (home, away) for home, away in PAIRS}
+
+        def lines(self, id):
+            return [stats.Line(f"new-{club}", club, club, goals, 0, 90, True) for club, goals in zip(id, (3, 0))]
+    (tmp_path / ready.COUNTS).write_text(json.dumps(saved()))
+    matches = season()
+    assert players.load(tmp_path, matches)["games"]  # saved before the service was recorded
+    monkeypatch.setitem(sys.modules, "bot.other", SimpleNamespace(NAME="Other", KEY="OTHER_KEY", Client=Client))
+    monkeypatch.setattr(config, "STATS_SOURCE", "other")
+    now = players.load(tmp_path, matches)
+    assert now["source"] == "Other" and not now["games"] and not now["players"] and not now["complete"]
+    with pytest.raises(NotReady, match="OTHER_KEY is not set"):
+        players.count(matches[:1], matches, None)
+    monkeypatch.setenv("OTHER_KEY", "k")
+    found = []
+    assert players.count(matches[:2], matches, lambda match, rows: found.append(rows)) == []
+    home = PAIRS[0][0]
+    assert found[0] == {f"new-{home}": [home, home, 3, 0, 1]} and len(found) == 2
+
+
 def test_a_new_season_starts_from_nothing(tmp_path):
     (tmp_path / ready.COUNTS).write_text(json.dumps({**saved(), "season": 1}))
     now = players.load(tmp_path, [{"season": {"id": 2}}])
@@ -176,12 +202,14 @@ def test_when_it_goes_ahead(tmp_path):
     (tmp_path / ready.COUNTS).write_text(json.dumps(queued))
     assert go()
     (tmp_path / str(DAY)).mkdir()
-    (tmp_path / str(DAY) / "players.json").write_text("{}")
-    assert not go()  # one a day
+    (tmp_path / str(DAY) / "players-most-assists.json").write_text("{}")
+    assert not go() and not go(matches=one_leg() + unplayed(0, day="2026-12-30", week=18))  # one a day
+    assert go(matches=one_leg() + unplayed(0, day="2026-12-29", week=18))  # it starts today, so tomorrow is too late
+    assert not go(matches=one_leg() + unplayed(0, day="2026-12-28", week=18))
 
 
 class Stats:
-    """Stands in for Highlightly, with a daily allowance and matches that have wrong figures."""
+    """Stands in for the stats service, with a daily allowance and matches that have wrong figures."""
     def __init__(self, matches, allowed=99, wrong=()):
         self.matches, self.allowed, self.wrong = matches, allowed, wrong
 
@@ -191,10 +219,10 @@ class Stats:
 
     def players(self, id, game):
         if not self.allowed:
-            raise highlightly.OutOfRequests("used up")
+            raise stats.OutOfRequests("used up")
         self.allowed -= 1
         if id in self.wrong:
-            raise highlightly.Mismatch("odd")
+            raise stats.Mismatch("odd")
         found = figures([match(0, "2026-12-01", game.home, game.away, *game.goals)])
         return {key: row for key, row in found.items() if any(row[2:])}
 
@@ -272,7 +300,7 @@ def test_catching_up_over_two_days_then_the_first_reel(bot, capsys):
     assert len(bot.reels) == 1 and caption.startswith("Premier League gameweek round-up: Gameweek 17, 27 Dec\n")
     assert urls == [f"https://x/sha/posts/2026-12-28/gameweek/0{n}.jpg" for n in range(2)] + ["https://x/sha/assets/follow.jpg"]
     assert all((bot.out / u.split("sha/")[1]).exists() for u in urls[:-1])
-    record = json.loads((bot.posts / str(DAY) / "players.json").read_text())
+    record = json.loads((bot.posts / str(DAY) / "players-most-goals.json").read_text())
     assert record["media_id"] == "99" and len(record["games"]) == 10
     after = bot.kept()
     assert after["date"] == str(DAY) and len(after["games"]) == 20
@@ -303,7 +331,28 @@ def test_reels_left_over_are_dropped_when_the_next_gameweek_starts(bot):
     assert ready.reels_left(bot.matches, bot.kept(), bot.day) == ["Most assists", "Clean sheets"]
     bot.day = DAY + timedelta(days=2)
     bot.run("build")
-    assert len(bot.reels) == 1 and not (bot.out / "players.json").exists()
+    assert len(bot.reels) == 1 and not list(bot.out.glob(ready.PLAYER_REELS))
+
+
+def test_the_rest_go_out_together_when_the_next_gameweek_is_about_to_start(bot):
+    def once():
+        bot.run("build")
+        bot.run("publish")
+        return [r[1].split(" at the end")[0].replace("Premier League ", "") for r in bot.reels]
+    bot.run("catchup")
+    bot.matches = one_leg() + unplayed(0, day="2026-12-30", week=18)
+    assert once() == once() == ["top scorers"]  # there is still tomorrow
+    bot.day = DAY + timedelta(days=1)
+    assert once() == ["top scorers", "most assists"]
+    bot.run("build")
+    bot.fail = {"reel"}
+    with pytest.raises(instagram.InstagramError):
+        bot.run("publish")
+    assert bot.kept()["latest"]["todo"] == ["Clean sheets"]  # still to do, so the next run tries again
+    bot.fail = set()
+    everything = ["top scorers", "most assists", "goalkeepers with the most clean sheets"]
+    assert once() == once() == everything and len(bot.slides) == 1
+    assert len(list((bot.posts / str(bot.day)).glob(ready.PLAYER_REELS))) == 2
 
 
 def test_taking_gains_away_gives_the_old_totals():
@@ -329,10 +378,10 @@ def test_nothing_is_built_until_the_gameweek_is_over(bot, capsys):
     bot.run("catchup")
     assert bot.kept()["games"] == list(range(10)) and bot.kept()["complete"] and bot.kept()["gameweek"] == 16
     bot.run("build")
-    assert "No gameweek has finished since gameweek 16" in capsys.readouterr().out and not (bot.out / "players.json").exists()
+    assert "No gameweek has finished since gameweek 16" in capsys.readouterr().out and not list(bot.out.glob(ready.PLAYER_REELS))
     bot.matches = one_leg()
     bot.run("build")
-    assert (bot.out / "players.json").exists()
+    assert list(bot.out.glob(ready.PLAYER_REELS))
 
 
 def test_one_bad_match_holds_up_the_week(bot):
@@ -340,7 +389,7 @@ def test_one_bad_match_holds_up_the_week(bot):
     bot.stats = Stats(bot.matches, wrong=[23])
     with pytest.raises(SystemExit, match="odd"):
         bot.run("build")
-    assert not (bot.out / "players.json").exists()
+    assert not list(bot.out.glob(ready.PLAYER_REELS))
     bot.stats = Stats([m for m in bot.matches if m["id"] != 24])
     with pytest.raises(SystemExit, match="not listed as finished"):
         bot.run("build")

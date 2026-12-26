@@ -218,12 +218,8 @@ def news_cover(stories, date_label):
 
 def story_slide(story):
     image, draw = base(story.category)
-    face, lines = fit(draw, story.headline, "Black", 110, 64, 5)
-    y = paragraph(draw, 60, face, lines, config.WHITE, 1.08) + 40
-    face, lines = fit(draw, story.summary, "Medium", 54, 38, 9, WIDTH - 40)
-    height = round(face.size * 1.38) * len(lines)
-    box(draw, (MARGIN - 30, y, W - MARGIN + 30, y + height + 90))
-    paragraph(draw, y + 42, face, lines, config.INK, 1.38, MARGIN + 20)
+    face, lines = fit(draw, story.headline, "Black", 150, 60, 8)
+    paragraph(draw, 60, face, lines, config.WHITE, 1.04)
     return image
 
 
@@ -236,7 +232,8 @@ def render(stories, date_label, folder):
         boards = stories[1:] if len(stories[0].rows) == 1 else stories
         slides += [table_slide(b) if b.category == "Table" else matches_slide(b) for b in boards]
     else:
-        slides = [news_cover(stories, date_label)] + [story_slide(s) for s in stories]
+        # The cover already gives the first story in full
+        slides = [news_cover(stories, date_label)] + [story_slide(s) for s in stories[1:]]
     names = []
     for number, slide in enumerate(slides):
         names.append(f"{number:02}.jpg")

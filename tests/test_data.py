@@ -176,9 +176,8 @@ def test_visitors_change_only_when_they_clash(monkeypatch):
 def test_full_news_day_with_long_headlines_fits(tmp_path):
     from bot.write import Story
     story = Story(headline="Wolverhampton Wanderers appoint former Bournemouth manager on long contract",
-                  summary="Wolverhampton Wanderers have confirmed the appointment today. " * 4,
                   category="Manager", source_ids=[1, 2])
-    assert len(cards.render([story] * 5, "24 December 2026", tmp_path)) == 7
+    assert len(cards.render([story] * 5, "24 December 2026", tmp_path)) == 6
 
 
 def evening(hour, minute=23, day=26):
@@ -191,7 +190,8 @@ def bot(monkeypatch, tmp_path):
     import json
     from types import SimpleNamespace
     from bot import __main__ as main
-    state = SimpleNamespace(status="FINISHED", down=False, posted=[], digests=0, matches=True)
+    state = SimpleNamespace(status="FINISHED", down=False, posted=[], digests=0, matches=True, news=([], []))
+    state.used = []
     monkeypatch.setenv("FOOTBALL_DATA_TOKEN", "x")
     monkeypatch.setenv("INSTAGRAM_TOKEN", "x")
 
@@ -204,9 +204,9 @@ def bot(monkeypatch, tmp_path):
                              "homeTeam": {"name": "Newcastle"}, "awayTeam": {"name": "Man City"},
                              "score": {"fullTime": {"home": 2, "away": 1}}}] if state.matches else []}
 
-    def digest(items, now):
+    def digest(items, now, known):
         state.digests += 1
-        return [], []
+        return state.news
 
     class Insta:
         def __init__(self, token): pass
@@ -216,14 +216,14 @@ def bot(monkeypatch, tmp_path):
             state.urls = urls
             return "99"
     monkeypatch.setattr(data.Client, "get", get)
-    monkeypatch.setattr(main.news, "collect", lambda used: ["item"])
+    monkeypatch.setattr(main.news, "collect", lambda used: state.used.append(used) or ["item"])
     monkeypatch.setattr(main.write, "todays_digest", digest)
     monkeypatch.setattr(main.instagram, "Instagram", Insta)
     real_today = main.today
 
-    def run(now, scheduled=True, publish=True):
+    def run(now, scheduled=True, publish=True, news=False):
         monkeypatch.setattr(main, "today", lambda: real_today(now))
-        flags = ["--scheduled"] if scheduled else []
+        flags = (["--scheduled"] if scheduled else []) + (["--news"] if news else [])
         for command in [["build"] + flags] + ([["publish", "--image-base", "http://x"] + flags] if publish else []):
             monkeypatch.setattr("sys.argv", ["bot"] + command + ["--out", str(tmp_path)])
             main.main()
@@ -240,17 +240,43 @@ def test_posts_once_after_the_last_match(bot):
     assert bot.run(evening(22)) == bot.run(evening(22, 53)) == bot.run(evening(23)) == 1
 
 
-def test_outage_waits_then_falls_back_to_news(bot):
+def test_an_outage_means_no_match_post_and_no_claude(bot):
     bot.down = True
     bot.run(evening(18))
-    assert bot.digests == 0
     bot.run(evening(23))
-    assert bot.digests == 1
+    assert bot.digests == 0 and not bot.posted
+    bot.down = False
+    assert bot.run(evening(22, day=27)) == 1 and "Newcastle 2-1 Man City" in bot.posted[0]  # the next post catches up
 
 
-def test_quiet_day_asks_claude_only_once(bot):
-    bot.matches = False
-    assert bot.run(evening(18)) == bot.run(evening(18, 53)) == bot.run(evening(23)) == 0
+def test_news_goes_out_on_a_matchday_as_well(bot, tmp_path):
+    from bot.news import Item
+    from bot.write import Story
+    items = [Item(1, "A", "x", "", "http://a", ""), Item(2, "B", "x", "", "http://b", "")]
+    bot.news = items, [Story(headline="Everton sign a goalkeeper", category="Transfer", source_ids=[1, 2])]
+    assert bot.run(evening(17, 7), news=True) == bot.run(evening(17, 37), news=True) == 1
+    assert bot.digests == 1 and bot.posted[0].startswith("Premier League news, 26 December 2026\nEverton sign")
+    assert bot.urls[0].endswith("/2026-12-26/news/00.jpg") and (tmp_path / "2026-12-26/news/00.jpg").exists()
+    assert bot.run(evening(22)) == 2 and bot.posted[1].startswith("Premier League results, 26 December 2026")
+    assert bot.urls[0].endswith("/2026-12-26/00.jpg") and bot.saved()["ai"] is False
+    bot.run(evening(17, 7, day=27), news=True)
+    assert bot.used == [set(), {i.key for i in items}]  # match posts in between don't push out yesterday's news
+
+
+def test_when_news_goes_ahead(tmp_path):
+    import json
+    from bot import ready
+    now, folder = evening(17, 7), tmp_path / "2026-12-26" / "news"
+    assert ready.decide_news(now, tmp_path, True)[0] and not ready.decide_news(now, tmp_path, False)[0]
+    folder.mkdir(parents=True)
+    (folder.parent / "post.json").write_text(json.dumps({"images": ["0"], "scheduled": True, "media_id": "9"}))
+    assert ready.decide_news(now, tmp_path, True)[0]  # the match post doesn't count
+    (folder / "post.json").write_text(json.dumps({"images": [], "scheduled": True, "media_id": None}))
+    assert not ready.decide_news(now, tmp_path, True)[0]
+
+
+def test_no_news_asks_claude_only_once(bot):
+    assert bot.run(evening(17), news=True) == bot.run(evening(17, 37), news=True) == 0
     assert bot.digests == 1
 
 

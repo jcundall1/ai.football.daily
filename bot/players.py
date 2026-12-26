@@ -16,7 +16,7 @@ from pathlib import Path
 
 import requests
 
-from . import cards, clubs, config, data, gameweek, highlightly, instagram, ready, standings, video
+from . import cards, clubs, config, data, gameweek, instagram, ready, standings, stats, video
 from .cards import font, text_fit
 from .standings import NotReady
 from .video import H, INK, LEFT, RIGHT, TOP, W, WHITE, ease, shirt, smooth
@@ -82,12 +82,16 @@ def goals_by_club(games):
 
 
 def load(posts, matches):
-    """The saved totals, or empty ones if there are none for this season."""
+    """The saved totals, or empty ones if there are none for this season. Player ids differ between services, so totals
+    from another service can't be added to: every match is counted again."""
+    service = stats.service().NAME
     file = Path(posts) / ready.COUNTS
     saved = json.loads(file.read_text()) if file.exists() else {}
-    if not saved or saved["season"] != season_of(matches):
-        saved = {"date": None, "season": season_of(matches), "complete": False, "gameweek": 0, "games": [], "players": {}}
-    return saved
+    used = saved.get("source", "Highlightly")  # not recorded at first, when there was only one
+    if not saved or saved["season"] != season_of(matches) or used != service:
+        saved = {"source": service, "date": None, "season": season_of(matches), "complete": False, "gameweek": 0,
+                 "games": [], "players": {}}
+    return {**saved, "source": service}
 
 
 def add(players, more):
@@ -97,29 +101,27 @@ def add(players, more):
         players[key] = [name, club, *(a + b for a, b in zip(earlier, figures))]
 
 
-def count(wanted, matches, done, stats=None):
+def count(wanted, matches, done):
     """Looks up each wanted match, calling done(match, players) for each. Returns what went wrong, if anything."""
     if not wanted:
         return []
-    if not os.environ.get("HIGHLIGHTLY_KEY"):
-        raise NotReady("HIGHLIGHTLY_KEY is not set")
-    stats, problems = stats or highlightly.Client(), []
+    source, problems = stats.source(), []
     try:
-        ids = stats.games(min(m["utcDate"] for m in matches)[:4])
+        ids = source.games(min(m["utcDate"] for m in matches)[:4])
         for match in wanted:
             game = standings.as_game(match)
             try:
                 if (game.home, game.away) not in ids:
-                    raise highlightly.Mismatch("not listed as finished")
-                done(match, stats.players(ids[game.home, game.away], game))
-            except highlightly.Mismatch as err:
+                    raise stats.Mismatch("not listed as finished")
+                done(match, source.players(ids[game.home, game.away], game))
+            except stats.Mismatch as err:
                 problems.append(f"{game.home} v {game.away}: {err}")
                 if len(problems) >= MAX_PROBLEMS:
                     break
-    except highlightly.OutOfRequests as err:
+    except stats.OutOfRequests as err:
         problems.append(str(err))
     except requests.RequestException as err:  # what has been counted so far is still worth saving
-        problems.append(f"Highlightly failed ({type(err).__name__}: {err})")
+        problems.append(f"{stats.service().NAME} failed ({type(err).__name__}: {err})")
     return problems
 
 
@@ -307,15 +309,12 @@ def catchup(args):
 def build(args):
     folder, day = Path(args.out), ready.reel_day()
     # Never publish what an earlier build left behind
-    for old in ("players.json", "players.mp4", SLIDES, ready.COUNTS):
-        (folder / old).unlink(missing_ok=True)
+    for old in [*folder.glob(ready.PLAYER_REELS), *(folder / name for name in ("players.mp4", SLIDES, ready.COUNTS))]:
+        old.unlink(missing_ok=True)
     matches = season_matches()
     saved = load(args.posts, matches)
     if not saved["complete"]:
         return catch_up(args, matches, day, folder / ready.COUNTS)
-    if (Path(args.posts) / str(day) / "players.json").exists():
-        print("Today's player Reel is already published")
-        return
     over = ready.gameweek_over(matches, day)
     finished = over > saved["gameweek"]
     if finished:
@@ -328,8 +327,8 @@ def build(args):
         # Kept so that the other Reels can be made on the days after without looking anything up again
         saved["latest"] = {"after": saved["gameweek"], "gained": gained, "games": games, "todo": list(COLUMNS)}
         saved.update(date=str(day), gameweek=over, games=saved["games"] + games)
-    elif not ready.reels_left(matches, saved, day):
-        print(f"No gameweek has finished since gameweek {saved['gameweek']}, so there is no player Reel")
+    elif not ready.reels_due(matches, saved, day, args.posts):
+        print(f"No gameweek has finished since gameweek {saved['gameweek']}, and none of its Reels are due now")
         return
 
     latest = saved["latest"]
@@ -360,7 +359,8 @@ def build_reel(lists, saved, day, folder):
         return
     reel = PlayerReel(board, f"{day.day} {day:%B %Y}", latest["after"], saved["gameweek"])
     reel.save(folder / "players.mp4")
-    (folder / "players.json").write_text(json.dumps({
+    record = ready.PLAYER_REELS.replace("*", board.title.lower().replace(" ", "-"))  # its own, as two can share a day
+    (folder / record).write_text(json.dumps({
         "date": str(day), "caption": make_caption(reel), "games": latest["games"],
         "cover": round(reel.cover * 1000), "media_id": None}, indent=2, ensure_ascii=False))
     print(f"Built a {reel.length:.0f}-second Reel: {board.title}. Still to come: {', '.join(latest['todo']) or 'none'}")
@@ -401,7 +401,8 @@ def publish_slides(args):
 
 
 def publish(args):
-    video.publish(args.out, args.posts, "players.json", "players.mp4")
+    for record in Path(args.out).glob(ready.PLAYER_REELS):  # one at most
+        video.publish(args.out, args.posts, record.name, "players.mp4")
     publish_slides(args)
     totals = Path(args.out) / ready.COUNTS
     if totals.exists():  # only once everything is out, so nothing is skipped if that failed

@@ -105,7 +105,7 @@ def collect(used, now, wait=False):
     With `wait`, raises NotYet instead if a later run could do better.
     """
     if not os.environ.get("FOOTBALL_DATA_TOKEN"):
-        print("FOOTBALL_DATA_TOKEN is not set, so using news feeds", file=sys.stderr)
+        print("FOOTBALL_DATA_TOKEN is not set", file=sys.stderr)
         return []
     try:
         client = Client()
@@ -121,5 +121,5 @@ def collect(used, now, wait=False):
     except (requests.RequestException, KeyError, TypeError, ValueError) as err:
         if wait:
             raise NotYet(f"football-data.org failed ({type(err).__name__}: {err})")
-        print(f"warning: football-data.org failed ({type(err).__name__}: {err}), so using news feeds", file=sys.stderr)
+        print(f"warning: football-data.org failed ({type(err).__name__}: {err})", file=sys.stderr)
         return []

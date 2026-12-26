@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import artwork, cards, clubs, config, data, instagram, news, tv, write
-from .ready import today
+from .ready import COUNTS, NEWS, today
 
 
 def past_day(text):
@@ -29,7 +29,7 @@ def make_caption(stories, date_label):
     if uses_data(stories):
         lines, featured = match_lines(stories, date_label)
     else:
-        lines = [f"Premier League news, {date_label}", *(s.headline for s in stories), "", "Summaries written with AI."]
+        lines = [f"Premier League news, {date_label}", *(s.headline for s in stories), "", "Headlines written with AI."]
         featured = clubs.mentioned(" ".join(s.headline for s in stories))
     tags = config.HASHTAGS + [clubs.TAGS[name] for name in dict.fromkeys(featured) if name in clubs.TAGS]
     return "\n".join(lines + ["", " ".join(tags[:config.MAX_HASHTAGS])])
@@ -53,36 +53,58 @@ def match_lines(boards, date_label):
     return lines, [name(team) for home, _, away in cards.ranked_matches(boards) for team in (home, away)]
 
 
-def recent_links(posts, limit=4):
-    """What the last few published posts covered. Test builds don't count, as nobody saw them."""
-    saved = [json.loads(file.read_text()) for file in sorted(posts.glob("*/post.json"))]
-    return {link for post in [p for p in saved if p["media_id"]][-limit:] for link in post["links"]}
+def folder_for(args, now):
+    """Each day has a match post and a news post, kept apart."""
+    folder = Path(args.out) / now.strftime("%Y-%m-%d")
+    return folder / NEWS if args.news else folder
+
+
+def published(posts, news_posts):
+    """Earlier posts of one kind, oldest first. Test builds don't count, as nobody saw them."""
+    files = sorted(posts.glob(f"*/{NEWS}/post.json" if news_posts else "*/post.json"))
+    return [post for post in map(json.loads, (file.read_text() for file in files)) if post["media_id"]]
+
+
+def recent_links(posts, news_posts=False, limit=4):
+    """What the last few posts covered."""
+    return {link for post in published(posts, news_posts)[-limit:] for link in post["links"]}
+
+
+def known(posts, each=5):
+    """What helps Claude avoid repeats and judge injuries: earlier headlines, and each club's top players this season."""
+    earlier = [post["stories"] for post in published(posts, news_posts=True)]
+    injuries = [s["headline"] for stories in earlier for s in stories if s["category"] == "Injury"]
+    file, clubs_players = posts / COUNTS, {}
+    players = json.loads(file.read_text())["players"].values() if file.exists() else []
+    for name, club, *figures in sorted(players, key=lambda p: -sum(p[2:])):
+        if len(clubs_players.setdefault(club, [])) < each:
+            clubs_players[club].append(name)
+    return {"recent_headlines": [s["headline"] for stories in earlier[-7:] for s in stories],
+            "injuries_already_posted": injuries[-50:], "leading_players": clubs_players}
 
 
 def build(args):
     now = args.date or today()
-    folder = Path(args.out) / now.strftime("%Y-%m-%d")
+    folder = folder_for(args, now)
     file = folder / "post.json"
     if file.exists() and not args.force:
         post = json.loads(file.read_text())
         # A scheduled run replaces a test build, which may hold old scores, but never its own finished one
         if post["media_id"] or (args.scheduled and post.get("scheduled")):
-            print(f"{folder.name} is already done")
+            print(f"{folder} is already done")
             return
     if args.stories:  # offline preview from a saved file, no API key needed
         saved = json.loads(Path(args.stories).read_text())
         items = [news.Item(**i) for i in saved["items"]]
         stories = [write.Story(**s) for s in saved["stories"]]
     else:
-        used = recent_links(Path(args.out))
-        items, stories = [], data.collect(used, now, wait=args.scheduled and now.hour < config.LAST_CALL)
-        if not stories and args.date:
-            print("No match data for that date")
-        elif not stories:
-            print("No match data to post, so using news")
-            items, stories = write.todays_digest(news.collect(used), now)
-    if len(stories) < config.MIN_STORIES:
-        print(f"Only {len(stories)} verified stories, so there is no post today")
+        used = recent_links(Path(args.out), args.news)
+        if args.news:
+            items, stories = write.todays_digest(news.collect(used), now, known=known(Path(args.out)))
+        else:
+            items, stories = [], data.collect(used, now, wait=args.scheduled and now.hour < config.LAST_CALL)
+    if not stories:
+        print("No stories passed the checks, so there is no news post" if args.news else "No match data, so there is no match post")
         if args.scheduled:  # recorded so that tonight's later runs don't pay to look again
             folder.mkdir(parents=True, exist_ok=True)
             file.write_text(json.dumps({"images": [], "links": [], "scheduled": True, "media_id": None}, indent=2))
@@ -104,7 +126,7 @@ def build(args):
 
 
 def publish(args):
-    folder = Path(args.out) / (args.date or today()).strftime("%Y-%m-%d")
+    folder = folder_for(args, args.date or today())
     file = folder / "post.json"
     post = json.loads(file.read_text()) if file.exists() else {}
     if not post.get("images"):
@@ -117,7 +139,7 @@ def publish(args):
         print("Already published")
         return
     base = args.image_base.rstrip("/")
-    urls = [f"{base}/{name}" if "/" in name else f"{base}/{Path(args.out).name}/{folder.name}/{name}"
+    urls = [f"{base}/{name}" if "/" in name else f"{base}/{Path(args.out).name}/{folder.relative_to(args.out)}/{name}"
             for name in post["images"]]
     post["media_id"] = instagram.Instagram(os.environ["INSTAGRAM_TOKEN"]).publish(urls, post["caption"], ai=post["ai"])
     file.write_text(json.dumps(post, indent=2, ensure_ascii=False))
@@ -135,7 +157,7 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(prog="bot")
     commands = parser.add_subparsers(dest="command", required=True)
-    b = commands.add_parser("build", help="collect news and draw today's carousel; posts nothing")
+    b = commands.add_parser("build", help="draw today's match or news carousel; posts nothing")
     b.add_argument("--out", default="preview")
     b.add_argument("--stories", help="use saved stories instead of calling Claude")
     b.add_argument("--force", action="store_true", help="rebuild even if today exists")
@@ -144,11 +166,14 @@ def main():
     p.add_argument("--out", default="posts")
     p.add_argument("--scheduled", action="store_true", help="never post a test build")
     for command in (b, p):
+        command.add_argument("--news", action="store_true", help="the news post, instead of the match post")
         command.add_argument("--date", type=past_day, help="an earlier day (YYYY-MM-DD), to test with its results")
     p.add_argument("--image-base", required=True, help="public URL of the repository's files")
     commands.add_parser("artwork", help="remake the kits, backgrounds and follow slide in assets/")
     commands.add_parser("check", help="test the Instagram token; posts nothing")
     args = parser.parse_args()
+    if getattr(args, "news", False) and args.date:
+        parser.error("--date is only for match posts, as the news feeds hold today's stories")
     if args.command == "build":
         try:
             build(args)

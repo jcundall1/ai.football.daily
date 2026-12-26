@@ -4,16 +4,17 @@ An automated Instagram account for Premier League results, tables and fixtures:
 [@ai.football.daily](https://www.instagram.com/ai.football.daily/).
 
 After the day's last match, the bot collects the latest data, draws a set of slides and publishes them as a carousel.
+News goes out in a post of its own.
 
 ## What it posts
 
 - **Results:** the day's scores, with the standout match on the cover
 - **League table:** the latest standings
 - **Fixtures:** the next day's matches, with UK kick-off times and TV channels
-- **News:** short summaries, only on days with no match data
+- **News:** a separate daily post of short headlines and popular talking points
 - **Table Reel:** the morning after, a short video that adds each result to the league table and shows who moved
 - **Player Reels:** after each gameweek, short videos of the leaders for goals, assists and goalkeepers' clean sheets, and who
-  moved, one a day
+  moved, one a day where the fixtures allow
 - **Gameweek slides:** posted with the first player Reel, listing everyone who scored, assisted or kept a clean sheet
 
 ## How it works
@@ -33,7 +34,7 @@ After the day's last match, the bot collects the latest data, draws a set of sli
 
 Match posts don't use generative AI: the figures go straight from the data to the slides.
 
-News summaries are written with Claude and say so in the caption. Each fact must be reported by at least two
+News headlines are written with Claude and say so in the caption. Each fact must be reported by at least two
 publishers. Automated checks and a second AI review then remove stories that are unconfirmed, unsupported or too close
 to a source's wording. If nothing passes, nothing is posted. These checks reduce mistakes but can't rule them out.
 

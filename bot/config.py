@@ -7,7 +7,7 @@ MAX_HASHTAGS = 5  # Instagram reportedly allows no more than this
 
 # First choice: results, table and fixtures. News feeds are used only when this has nothing to show.
 DATA_URL = "https://api.football-data.org/v4"
-STATS_URL = "https://soccer.highlightly.net"  # goals, assists and clean sheets by player, for the player Reel
+STATS_SOURCE = "highlightly"  # the module in bot/ that looks up goals, assists and clean sheets for the player Reels
 
 FEEDS = {
     "BBC Sport": "https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml",
@@ -17,7 +17,6 @@ FEEDS = {
 }
 HOURS_BACK = 26  # slightly over a day, so late runs leave no gap
 MAX_STORIES = 5
-MIN_STORIES = 1  # fewer verified stories than this: skip the day
 
 MIN_PUBLISHERS = 2  # every fact must be reported by at least this many different publishers
 

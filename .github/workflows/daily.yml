@@ -50,26 +50,12 @@ jobs:
         run: python -m bot check
         env:
           INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
-      - name: Load today's saved Claude work
-        if: steps.ready.outputs.go == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: state
-          key: news-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: news-
       - name: Build slides
         if: steps.ready.outputs.go == 'true'
         run: python -m bot build --out posts ${{ github.event_name == 'schedule' && '--scheduled' || '' }} ${DATE:+--date "$DATE"}
         env:
           DATE: ${{ inputs.date }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
-      - name: Save Claude's work, even if the build failed
-        if: always() && steps.ready.outputs.go == 'true' && hashFiles('state/**') != ''
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: state
-          key: news-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload slides to the repository
         id: push
         env:

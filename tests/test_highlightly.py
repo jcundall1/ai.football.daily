@@ -1,8 +1,9 @@
 import pytest
 
-from bot import highlightly
-from bot.highlightly import Client, Mismatch, OutOfRequests
+from bot import highlightly, stats
+from bot.highlightly import Client
 from bot.standings import Game
+from bot.stats import Mismatch, OutOfRequests
 
 GAME = Game(1, "Arsenal", "Leeds", (2, 0))
 
@@ -84,7 +85,7 @@ def test_figures_that_do_not_fit_are_refused(monkeypatch, boxes, events, reason)
     ("Evanilson", "Francisco Evanilson de Lima Barbosa", "Evanilson"),
 ])
 def test_players_get_the_name_supporters_use(short, full, shown):
-    assert highlightly.name(player(1, name=short, full=full)) == shown
+    assert stats.familiar(short, full) == shown
 
 
 def listed(id, home, away, state="Finished", league="Premier League"):

@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from bot import cards, instagram, news, write
-from bot.__main__ import make_caption
+from bot.__main__ import known, make_caption
 
 
 @pytest.fixture
@@ -47,8 +47,7 @@ def item(id=1, title="Ten-man Villa win 2-0 at Chelsea", text="Alysson scored tw
 
 
 def story(**changes):
-    return write.Story(**{"headline": "Villa beat Chelsea 2-0", "summary": "Alysson got both goals.",
-                          "category": "Result", "source_ids": [1, 2], **changes})
+    return write.Story(**{"headline": "Villa beat Chelsea 2-0", "category": "Record", "source_ids": [1, 2], **changes})
 
 
 def two(text="Alysson scored twice on Monday.", other="Chelsea lost 2-0 to 10-man Villa."):
@@ -67,30 +66,56 @@ def test_feed_drops_old_and_non_news_items():
 
 @pytest.mark.parametrize("changes, reason", [
     ({}, None),
-    ({"summary": "Alysson scored 2 goals for the 10 men."}, None),  # digits match number words
+    ({"headline": "10-man Villa beat Chelsea 2-0"}, None),  # digits match number words
     ({"headline": "Villa beat Chelsea 3-0"}, "numbers"),
     ({"source_ids": [9]}, "source"),
     ({"source_ids": []}, "source"),
     ({"headline": "Villa could sign a striker"}, "not a confirmed fact"),
+    ({"headline": "Who should start in goal for Villa?", "category": "Talking point"}, None),
+    ({"headline": "Who should start in goal for Villa?"}, "only a talking point"),
+    ({"headline": "Villa need a new goalkeeper", "category": "Talking point"}, "only a talking point"),
+    ({"headline": "Who should start in goal for Villa?", "category": "Talking point", "source_ids": [1]}, "only reported by"),
+    ({"headline": "Emery confirms Watkins injury", "category": "Injury"}, None),
+    ({"headline": "Watkins returns from injury", "category": "Injury"}, None),
+    ({"headline": "Watkins still out injured", "category": "Injury"}, "not a new injury"),
+    ({"headline": "Watkins remains out for Villa", "category": "Injury"}, "not a new injury"),
     ({"headline": "Villa win in May"}, None),  # the month, not a hedge
     ({"source_ids": [1]}, "only reported by BBC Sport"),
     ({"source_ids": [1, 3]}, "only reported by BBC Sport"),  # same publisher twice
-    ({"summary": "The fee was £10m, and 12 games unbeaten."}, "12"),  # only one publisher says 12
+    ({"headline": "Villa are 12 games unbeaten"}, "12"),  # only one publisher says 12
 ])
 def test_story_checks(changes, reason):
     problem = write.problem_with(story(**changes), {**two(other="Unbeaten in 12."), 3: item(3)})
     assert problem is None if reason is None else reason in problem
 
 
+def test_what_claude_is_told_about_injuries(tmp_path):
+    assert known(tmp_path) == {"recent_headlines": [], "injuries_already_posted": [], "leading_players": {}}
+    for day, media_id in (("2027-01-08", "9"), ("2027-01-09", None)):
+        (tmp_path / day / "news").mkdir(parents=True)
+        (tmp_path / day / "news" / "post.json").write_text(json.dumps({"media_id": media_id, "stories": [
+            {"headline": f"Injury {day}", "category": "Injury"}, {"headline": "Signed", "category": "Transfer"}]}))
+    players = {f"arsenal|{n}": [f"P{n}", "Arsenal", n, 0, 0] for n in range(8)}
+    (tmp_path / "player-totals.json").write_text(json.dumps({"players": players}))
+    assert known(tmp_path) == {"recent_headlines": ["Injury 2027-01-08", "Signed"],  # the other post never went out
+                               "injuries_already_posted": ["Injury 2027-01-08"],
+                               "leading_players": {"Arsenal": ["P7", "P6", "P5", "P4", "P3"]}}
+
+
+def test_match_results_are_not_a_kind_of_story():
+    with pytest.raises(ValueError):
+        story(category="Result")
+
+
 def test_copied_wording_is_rejected():
     source = item(text="Unai Emery has built a side that nobody in the league wants to face")
-    copied = story(summary="Emery has built a side that nobody in the league wants to face")
+    copied = story(headline="Emery has built a side that nobody in the league wants to face")
     assert "too close" in write.problem_with(copied, {**two(), 1: source})
 
 
 def test_shared_names_and_titles_are_not_copying():
     source = item(text="Real Betis sporting director Manu Fajardo is wanted")
-    fine = story(headline="Liverpool hire Fajardo", summary="Real Betis sporting director Manu Fajardo joins them")
+    fine = story(headline="Real Betis sporting director Manu Fajardo joins Liverpool")
     assert write.problem_with(fine, {**two(), 1: source}) is None
 
 
@@ -114,18 +139,23 @@ def test_digest_keeps_only_stories_that_pass_both_checks(server):
     server.respond = lambda *a: claude_reply(next(replies))
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
     items = list(two().values())
-    assert write.review(write.write_draft(items, client), items, client) == [good]
+    known = {"injuries_already_posted": ["Saka injured"], "leading_players": {"Arsenal": ["Bukayo Saka"]}}
+    assert write.review(write.write_draft(items, client, known), items, client, known) == [good]
     sent = json.loads(server.calls[0][3])
     assert sent["model"] == "claude-opus-5-6" and sent["fallbacks"] == "default"
     assert sent["output_config"]["effort"] == "medium"
     assert sent["output_config"]["format"]["type"] == "json_schema"
+    checked = json.loads(json.loads(server.calls[1][3])["messages"][0]["content"])
+    drafted = json.loads(sent["messages"][0]["content"])
+    assert len(drafted["items"]) == 2 and all(drafted[k] == checked[k] == v for k, v in known.items())
+    assert [c["category"] for c in checked["stories"]] == ["Record", "Record"]  # so that it knows which are talking points
 
 
 def test_slides_are_instagram_sized_jpegs(tmp_path):
-    long = story(headline="Wolverhampton Wanderers and Brighton & Hove Albion agree a deal", summary="Ødegaard, Gyökeres and Šeško " * 8,
+    long = story(headline="Wolverhampton Wanderers and Brighton & Hove Albion agree Šeško deal",
                  category="Official decision")
     names = cards.render([long] * 5, "30 September 2026", tmp_path)
-    assert len(names) == 7  # cover, five stories, follow
+    assert len(names) == 6  # cover with the first story, the other four, follow
     assert names[-1] == cards.FOLLOW
     for name in names:
         with Image.open(cards.ASSETS.parent / name if "/" in name else tmp_path / name) as image:

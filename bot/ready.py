@@ -13,7 +13,9 @@ from zoneinfo import ZoneInfo
 from . import config
 
 PLAYED = ("FINISHED", "AWARDED")
+NEWS = "news"  # the folder in posts/<date>/ for that day's news post
 COUNTS = "player-totals.json"  # in posts/: everyone's totals, the matches counted in them and the Reels still to post
+PLAYER_REELS = "players-*.json"  # in posts/<date>/: one for each player Reel published that day
 OFF = ("POSTPONED", "CANCELLED", "SUSPENDED")
 OVER = PLAYED + OFF
 
@@ -44,9 +46,9 @@ def fetch(now, token, back=0):
         return json.load(reply)["matches"]
 
 
-def decide(now, posts, publishing, token, fetch=fetch):
-    """(go, reason)"""
-    file = Path(posts) / now.strftime("%Y-%m-%d") / "post.json"
+def already(folder, publishing):
+    """(go, reason) if today's post has been dealt with, or None if it's still to do."""
+    file = Path(folder) / "post.json"
     post = json.loads(file.read_text()) if file.exists() else {}
     if post.get("media_id"):
         return False, "today's post is already published"
@@ -54,8 +56,25 @@ def decide(now, posts, publishing, token, fetch=fetch):
         if post["images"] and publishing:
             return True, "today's slides are built but not published"
         return False, "today is already done"
-    if now.hour >= config.LAST_CALL or not token:
-        return True, "not waiting any longer" if token else "no football-data.org key, so using news"
+    return None
+
+
+def decide_news(now, posts, publishing):
+    """(go, reason)"""
+    if not publishing:  # writing the news costs money
+        return False, "AUTOPOST is not on"
+    return already(Path(posts) / now.strftime("%Y-%m-%d") / NEWS, publishing) or (True, "no news post yet today")
+
+
+def decide(now, posts, publishing, token, fetch=fetch):
+    """(go, reason)"""
+    done = already(Path(posts) / now.strftime("%Y-%m-%d"), publishing)
+    if done:
+        return done
+    if not token:
+        return False, "no football-data.org key"
+    if now.hour >= config.LAST_CALL:
+        return True, "not waiting any longer"
     try:
         left = unfinished(fetch(now, token), now)
     except (OSError, ValueError, KeyError) as err:
@@ -128,13 +147,19 @@ def reels_left(matches, saved, day):
     return [] if begun else left
 
 
+def reels_due(matches, saved, day, posts):
+    """The player Reels that may go out now, first one next. One a day, unless the next gameweek starts before tomorrow's
+    could: then the rest follow on the same day, one per run."""
+    left = reels_left(matches, saved, day)
+    last_chance = not reels_left(matches, saved, day + timedelta(days=1))
+    return [] if any((Path(posts) / str(day)).glob(PLAYER_REELS)) and not last_chance else left
+
+
 def decide_players(now, posts, publishing, token, fetch=fetch):
     """(go, reason)"""
     if not publishing or not token:
         return False, "AUTOPLAYERS is not on" if token else "no football-data.org key"
     day, file = reel_day(now), Path(posts) / COUNTS
-    if (Path(posts) / str(day) / "players.json").exists():
-        return False, "today's player Reel is already published"
     saved = json.loads(file.read_text()) if file.exists() else {}
     if not saved.get("complete"):
         return True, "still counting earlier matches"
@@ -142,10 +167,10 @@ def decide_players(now, posts, publishing, token, fetch=fetch):
         matches = fetch(now, token, back=None)
     except (OSError, ValueError, KeyError) as err:
         return False, f"football-data.org failed ({type(err).__name__}), so trying again later"
-    over, left = gameweek_over(matches, day), reels_left(matches, saved, day)
+    over, due = gameweek_over(matches, day), reels_due(matches, saved, day, posts)
     if over > saved["gameweek"]:
         return True, f"gameweek {over} is over"
-    return bool(left), f"{len(left)} Reels left for gameweek {saved['gameweek']}"
+    return bool(due), f"{len(due)} Reels due for gameweek {saved['gameweek']}"
 
 
 if __name__ == "__main__":
@@ -155,6 +180,8 @@ if __name__ == "__main__":
         go, reason = decide_reel(clock, "posts", os.environ.get("AUTOREEL") == "on", key)
     elif sys.argv[1:] == ["players"]:
         go, reason = decide_players(clock, "posts", os.environ.get("AUTOPLAYERS") == "on", key)
+    elif sys.argv[1:] == ["news"]:
+        go, reason = decide_news(today(), "posts", os.environ.get("AUTOPOST") == "on")
     else:
         go, reason = decide(today(), "posts", os.environ.get("AUTOPOST") == "on", key)
     print(f"{'Going ahead' if go else 'Nothing to do yet'}: {reason}", file=sys.stderr)
