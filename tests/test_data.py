@@ -263,6 +263,37 @@ def test_news_goes_out_on_a_matchday_as_well(bot, tmp_path):
     assert bot.used == [set(), {i.key for i in items}]  # match posts in between don't push out yesterday's news
 
 
+def test_the_talking_point_is_a_post_of_its_own(bot, tmp_path):
+    from bot.news import Item
+    from bot.ready import decide_news
+    from bot.write import Story
+    items = [Item(1, "A", "x", "", "http://a", ""), Item(2, "B", "x", "", "http://b", "")]
+    fact = Story(headline="Everton sign a goalkeeper", category="Transfer", source_ids=[1])
+    question = Story(headline="Should Hull have had a penalty?", category="Talking point", source_ids=[2])
+
+    def go(day, minute=7):
+        return decide_news(evening(17, minute, day=day), tmp_path, True)[0]
+    bot.news = items, [fact, question], []
+    assert go(26) and bot.run(evening(17, 7), news=True) == 1 and go(26)  # one post in each run
+    assert bot.run(evening(17, 37), news=True) == bot.run(evening(18, 7), news=True) == 2 and not go(26)
+    assert bot.digests == 1 and "?" not in bot.posted[0]
+    assert bot.posted[1].startswith("Premier League talking point, 26 December 2026\nShould Hull have had a penalty?")
+    assert bot.urls == ["http://x/" + tmp_path.name + "/2026-12-26/talk/00.jpg", "http://x/assets/follow.jpg"]
+
+    bot.news = items, [question], []  # no news, so the talking point goes straight out
+    assert bot.run(evening(17, 7, day=27), news=True) == 3 and not go(27)
+    assert bot.used[-1] == {i.key for i in items}  # neither post's stories are used again
+
+    bot.news = items, [fact, question], []  # by hand, each run posts one, and automatic runs then leave the day alone
+    assert bot.run(evening(12, day=28), scheduled=False, news=True) == 4 and not go(28)
+    assert bot.run(evening(13, day=28), scheduled=False, news=True) == 5 and bot.digests == 3
+    bot.run(evening(12, day=29), scheduled=False, publish=False, news=True)  # a test build doesn't count
+    assert go(29) and bot.run(evening(17, 7, day=29), news=True) == 6
+
+    bot.news = items, [], []
+    assert bot.run(evening(17, 7, day=30), news=True) == 6 and not go(30)
+
+
 def test_an_injured_player_is_followed_until_the_return_is_posted(bot, tmp_path):
     from bot.__main__ import injured
     from bot.news import Item

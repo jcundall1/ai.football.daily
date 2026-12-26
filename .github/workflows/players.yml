@@ -22,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref_name }}  # the latest copy, as another post may have been saved while this run waited
           persist-credentials: false  # only the steps that save to the repository get write access
       - name: Is there anything to do?
         id: ready

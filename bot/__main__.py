@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import artwork, cards, clubs, config, data, instagram, news, tv, write
-from .ready import COUNTS, INJURED, NEWS, today
+from .ready import COUNTS, INJURED, NEWS, TALK, today
 
 
 def past_day(text):
@@ -28,6 +28,9 @@ def make_caption(stories, date_label):
     """The first line must differ every day: it's how a re-run recognises a post that already went out."""
     if uses_data(stories):
         lines, featured = match_lines(stories, date_label)
+    elif stories[0].category == write.TALKING:
+        lines = [f"Premier League talking point, {date_label}", stories[0].headline, "", "Tell us in the comments.", "", "Question written with AI."]
+        featured = clubs.mentioned(stories[0].headline)
     else:
         lines = [f"Premier League news, {date_label}", *(s.headline for s in stories), "", "Headlines written with AI."]
         featured = clubs.mentioned(" ".join(s.headline for s in stories))
@@ -53,20 +56,26 @@ def match_lines(boards, date_label):
     return lines, [name(team) for home, _, away in cards.ranked_matches(boards) for team in (home, away)]
 
 
-def folder_for(args, now):
-    """Each day has a match post and a news post, kept apart."""
+def folders_for(args, now):
+    """Each day has a match post, a news post and a talking point, kept apart."""
     folder = Path(args.out) / now.strftime("%Y-%m-%d")
-    return folder / NEWS if args.news else folder
+    return [folder / NEWS, folder / TALK] if args.news else [folder]
+
+
+def read(folder):
+    file = folder / "post.json"
+    return json.loads(file.read_text()) if file.exists() else {}
 
 
 def published(posts, news_posts):
-    """Earlier posts of one kind, oldest first. Test builds don't count, as nobody saw them."""
-    files = sorted(posts.glob(f"*/{NEWS}/post.json" if news_posts else "*/post.json"))
+    """Earlier match posts, or news posts and talking points, oldest first. Test builds don't count, as nobody saw them."""
+    files = sorted(f for kind in ([f"{NEWS}/", f"{TALK}/"] if news_posts else [""]) for f in posts.glob(f"*/{kind}post.json"))
     return [post for post in map(json.loads, (file.read_text() for file in files)) if post["media_id"]]
 
 
-def recent_links(posts, news_posts=False, limit=4):
+def recent_links(posts, news_posts=False):
     """What the last few posts covered."""
+    limit = 8 if news_posts else 4  # up to two news posts a day
     return {link for post in published(posts, news_posts)[-limit:] for link in post["links"]}
 
 
@@ -98,19 +107,18 @@ def known(posts, today, each=5):
     for name, club, *figures in sorted(players, key=lambda p: -sum(p[2:])):
         if len(clubs_players.setdefault(club, [])) < each:
             clubs_players[club].append(name)
-    return {"recent_headlines": [s["headline"] for stories in earlier[-7:] for s in stories],
+    return {"recent_headlines": [s["headline"] for stories in earlier[-14:] for s in stories],
             "injured_players": injured(posts, today), "injuries_already_posted": injuries[-50:], "leading_players": clubs_players}
 
 
 def build(args):
     now = args.date or today()
-    folder = folder_for(args, now)
-    file = folder / "post.json"
-    if file.exists() and not args.force:
-        post = json.loads(file.read_text())
-        # A scheduled run replaces a test build, which may hold old scores, but never its own finished one
-        if post["media_id"] or (args.scheduled and post.get("scheduled")):
-            print(f"{folder} is already done")
+    folders = folders_for(args, now)
+    if not args.force:
+        # A scheduled run replaces a test build, which may hold old scores, but never its own finished one. The news
+        # and the talking point are built together, so once one is out the other stays as it is.
+        if any(post.get("media_id") or (args.scheduled and post.get("scheduled")) for post in map(read, folders)):
+            print(f"{folders[0].parent if args.news else folders[0]} is already done")
             return
     back = []
     if args.stories:  # offline preview from a saved file, no API key needed
@@ -125,48 +133,59 @@ def build(args):
             items, stories, back = write.todays_digest(found, now, known=facts)
         else:
             items, stories = [], data.collect(used, now, wait=args.scheduled and now.hour < config.LAST_CALL)
+    keys = {i.id: i.key for i in items}
+    if args.news:
+        questions = [s for s in stories if s.category == write.TALKING]
+        save(args, now, folders[0], [s for s in stories if s not in questions], keys, "news", {"back": back})
+        save(args, now, folders[1], questions[:1], keys, "talking point")
+    else:
+        save(args, now, folders[0], stories, keys, "match post")
+
+
+def save(args, now, folder, stories, keys, kind, extra=None):
+    """Draws one post and records it. With no stories, a scheduled run records that, so later runs don't pay to look again."""
+    file = folder / "post.json"
+    record = {"images": [], "links": [], **(extra or {}), "scheduled": args.scheduled, "media_id": None}
     if not stories:
-        print("No stories passed the checks, so there is no news post" if args.news else "No match data, so there is no match post")
-        if args.scheduled:  # recorded so that tonight's later runs don't pay to look again
-            folder.mkdir(parents=True, exist_ok=True)
-            file.write_text(json.dumps({"images": [], "links": [], **({"back": back} if args.news else {}),
-                                        "scheduled": True, "media_id": None}, indent=2, ensure_ascii=False))
-        return
-    by_id = {i.id: i for i in items}
-    date_label = f"{now.day} {now:%B %Y}"
-    images = cards.render(stories, date_label, folder)
-    file.write_text(json.dumps({
-        "caption": make_caption(stories, date_label),
-        "images": images,
-        "links": sorted({i for s in stories for i in s.ids} if uses_data(stories)
-                        else {by_id[i].key for s in stories for i in s.source_ids}),
-        "stories": [asdict(s) if uses_data(stories) else s.model_dump() for s in stories],
-        **({"back": back} if args.news else {}),
-        "ai": not uses_data(stories),
-        "scheduled": args.scheduled,
-        "media_id": None,
-    }, indent=2, ensure_ascii=False))
-    print(f"Built {len(images)} slides in {folder}")
+        print(f"Nothing to show, so there is no {kind}")
+        if not args.scheduled:
+            if args.news and read(folder) and not read(folder)["scheduled"]:
+                file.unlink()  # an earlier test build, now out of date
+            return
+    folder.mkdir(parents=True, exist_ok=True)
+    if stories:
+        date_label = f"{now.day} {now:%B %Y}"
+        record = {
+            "caption": make_caption(stories, date_label), **record,
+            "images": cards.render(stories, date_label, folder),
+            "links": sorted({i for s in stories for i in s.ids} if uses_data(stories)
+                            else {keys[i] for s in stories for i in s.source_ids}),
+            "stories": [asdict(s) if uses_data(stories) else s.model_dump() for s in stories],
+            "ai": not uses_data(stories),
+        }
+        print(f"Built {len(record['images'])} slides in {folder}")
+    file.write_text(json.dumps(record, indent=2, ensure_ascii=False))
 
 
 def publish(args):
-    folder = folder_for(args, args.date or today())
-    file = folder / "post.json"
-    post = json.loads(file.read_text()) if file.exists() else {}
-    if not post.get("images"):
-        print("Nothing to publish yet")
-        return
-    if args.scheduled and not post.get("scheduled"):
-        print("Only a test build exists, so waiting for the scheduled one")
-        return
-    if post["media_id"]:
-        print("Already published")
+    """Posts one carousel. The talking point waits for the run after the news, so that they don't go out together."""
+    for folder in folders_for(args, args.date or today()):
+        post = read(folder)
+        if not post.get("images"):
+            print(f"Nothing to publish in {folder}")
+        elif args.scheduled and not post.get("scheduled"):
+            print("Only a test build exists, so waiting for the scheduled one")
+        elif post["media_id"]:
+            print(f"{folder} is already published")
+        else:
+            break
+    else:
         return
     base = args.image_base.rstrip("/")
     urls = [f"{base}/{name}" if "/" in name else f"{base}/{Path(args.out).name}/{folder.relative_to(args.out)}/{name}"
             for name in post["images"]]
     post["media_id"] = instagram.Instagram(os.environ["INSTAGRAM_TOKEN"]).publish(urls, post["caption"], ai=post["ai"])
-    file.write_text(json.dumps(post, indent=2, ensure_ascii=False))
+    (folder / "post.json").write_text(json.dumps(post, indent=2, ensure_ascii=False))
     print(f"Published {post['media_id']}")
 
 
@@ -190,7 +209,7 @@ def main():
     p.add_argument("--out", default="posts")
     p.add_argument("--scheduled", action="store_true", help="never post a test build")
     for command in (b, p):
-        command.add_argument("--news", action="store_true", help="the news post, instead of the match post")
+        command.add_argument("--news", action="store_true", help="the news and talking point posts, instead of the match post")
         command.add_argument("--date", type=past_day, help="an earlier day (YYYY-MM-DD), to test with its results")
     p.add_argument("--image-base", required=True, help="public URL of the repository's files")
     commands.add_parser("artwork", help="remake the kits, backgrounds and follow slide in assets/")

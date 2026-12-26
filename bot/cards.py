@@ -223,6 +223,14 @@ def story_slide(story):
     return image
 
 
+def talking_slide(story, date_label):
+    image, draw = base(date_label)
+    draw.text((MARGIN, 96), story.category, font=font("Black", 44), fill=config.WHITE, anchor="lm")
+    face, lines = fit(draw, story.headline, "Black", 150, 60, 8)
+    paragraph(draw, 150, face, lines, config.WHITE, 1.04)
+    return image
+
+
 def render(stories, date_label, folder):
     """Draws the slides that change and returns every image in order, ending with the fixed follow slide."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -231,6 +239,8 @@ def render(stories, date_label, folder):
         # With a single match, the cover already says it all
         boards = stories[1:] if len(stories[0].rows) == 1 else stories
         slides += [table_slide(b) if b.category == "Table" else matches_slide(b) for b in boards]
+    elif stories[0].category == "Talking point":
+        slides = [talking_slide(stories[0], date_label)]
     else:
         # The cover already gives the first story in full
         slides = [news_cover(stories, date_label)] + [story_slide(s) for s in stories[1:]]

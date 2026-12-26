@@ -72,6 +72,11 @@ def test_feed_drops_old_and_non_news_items():
     ({"source_ids": []}, "source"),
     ({"headline": "Villa could sign a striker"}, "not a confirmed fact"),
     ({"headline": "Who should start in goal for Villa?", "category": "Talking point"}, None),
+    ({"headline": "Who might start in goal for Villa?", "category": "Talking point"}, None),
+    ({"headline": "Should Villa be linked with Kane?", "category": "Talking point"}, "not a confirmed fact"),
+    ({"headline": "Should Gomez have had to leave the pitch?", "category": "Talking point"}, "name the club"),
+    ({"headline": "Where do Fulham need to improve the most?", "category": "Talking point"}, "too vague"),
+    ({"headline": "What do Everton need to change to start winning again?", "category": "Talking point"}, "too vague"),
     ({"headline": "Who should start in goal for Villa?"}, "only a talking point"),
     ({"headline": "Villa need a new goalkeeper", "category": "Talking point"}, "only a talking point"),
     ({"headline": "Who should start in goal for Villa?", "category": "Talking point", "source_ids": [1]}, "only reported by"),
@@ -264,6 +269,21 @@ def test_repeat_run_reuses_stories(claude, tmp_path):
     first = write.todays_digest(items, EVENING, tmp_path, claude.client)
     assert first == write.todays_digest([], EVENING, tmp_path, claude.client) and first[1] == [story()]
     assert claude.paid == ["write", "check"]
+
+
+def test_only_the_best_talking_point_is_kept_after_the_news(server):
+    found = [story(headline=f"Should Villa rest player {n}?", category="Talking point") for n in "ABC"] + [story()]
+    server.respond = lambda *a: claude_reply({"verdicts": [{"story": n, "ok": n != 0, "reason": ""} for n in range(4)]})
+    client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    assert write.review(found, list(two().values()), client) == [found[3], found[1]]
+
+
+def test_new_instructions_replace_saved_stories(claude, tmp_path, monkeypatch):
+    items = list(two().values())
+    write.todays_digest(items, EVENING, tmp_path, claude.client)
+    monkeypatch.setattr(write, "CHECKER", write.CHECKER + " ")
+    write.todays_digest(items, EVENING, tmp_path, claude.client)
+    assert claude.paid == ["write", "check"] * 2
 
 
 def test_failed_check_resumes_without_rewriting_then_stops(claude, tmp_path):

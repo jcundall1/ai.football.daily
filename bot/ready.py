@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from . import config
 
 PLAYED = ("FINISHED", "AWARDED")
-NEWS = "news"  # the folder in posts/<date>/ for that day's news post
+NEWS, TALK = "news", "talk"  # folders in posts/<date>/ for that day's news post and talking point, in posting order
 INJURED = "injured.json"  # in posts/: important players who were out when the bot began following injuries
 COUNTS = "player-totals.json"  # in posts/: everyone's totals, the matches counted in them and the Reels still to post
 PLAYER_REELS = "players-*.json"  # in posts/<date>/: one for each player Reel published that day
@@ -64,7 +64,13 @@ def decide_news(now, posts, publishing):
     """(go, reason)"""
     if not publishing:  # writing the news costs money
         return False, "AUTOPOST is not on"
-    return already(Path(posts) / now.strftime("%Y-%m-%d") / NEWS, publishing) or (True, "no news post yet today")
+    files = [Path(posts) / now.strftime("%Y-%m-%d") / kind / "post.json" for kind in (NEWS, TALK)]
+    found = [json.loads(file.read_text()) for file in files if file.exists()]
+    if any(post["scheduled"] and post["images"] and not post["media_id"] for post in found):
+        return True, "a post is built but not published"
+    if any(post["scheduled"] or post["media_id"] for post in found):
+        return False, "today is already done"
+    return True, "no news post yet today"
 
 
 def decide(now, posts, publishing, token, fetch=fetch):
