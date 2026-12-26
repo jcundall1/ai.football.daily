@@ -72,10 +72,19 @@ def test_figures_that_do_not_fit_are_refused(monkeypatch, boxes, events, reason)
         look(monkeypatch, boxes, events)
 
 
-def test_initials_are_replaced_by_the_full_name():
-    assert highlightly.name(player(1, name="B. Fernandes", full="Bruno Fernandes")) == "Bruno Fernandes"
-    assert highlightly.name(player(1, name="Bruno Fernandes", full="Bruno Miguel Borges Fernandes")) == "Bruno Fernandes"
-    assert highlightly.name(player(1, name="B. Fernandes")) == "B. Fernandes"
+@pytest.mark.parametrize("short, full, shown", [
+    ("E. Haaland", "Erling Braut Haaland", "Erling Haaland"),
+    ("R. Someone", "Kouassi Ryan Someone", "Ryan Someone"),  # the initial is for a middle name
+    ("M. van de Ven", "Micky van de Ven", "Micky van de Ven"),
+    ("Z. Someone", "Ann Bee Someone", "Ann Someone"),
+    ("B. White", "Benjamin William White", "Ben White"),
+    ("Alisson Becker", None, "Alisson"),
+    ("Bruno Fernandes", "Bruno Miguel Borges Fernandes", "Bruno Fernandes"),
+    ("B. Fernandes", None, "B. Fernandes"),
+    ("Evanilson", "Francisco Evanilson de Lima Barbosa", "Evanilson"),
+])
+def test_players_get_the_name_supporters_use(short, full, shown):
+    assert highlightly.name(player(1, name=short, full=full)) == shown
 
 
 def listed(id, home, away, state="Finished", league="Premier League"):

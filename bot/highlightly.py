@@ -14,6 +14,25 @@ from . import clubs, config
 SEARCH_PAGES = 8  # the search also returns competitions with similar names
 FULL_GAME = 60  # minutes a goalkeeper must play to be given the clean sheet
 
+# Full names that can't be shortened to the usual one by rule. Add to this if a slide shows a name nobody uses.
+KNOWN = {
+    "Addji Keaninkin Marc-Israel Guéhi": "Marc Guéhi", "Alexander Chuka Iwobi": "Alex Iwobi", "Alisson Becker": "Alisson",
+    "Andrew Henry Robertson": "Andy Robertson", "Benjamin James Chilwell": "Ben Chilwell",
+    "Benjamin Sorba William Thomas": "Sorba Thomas", "Benjamin Thomas Davies": "Ben Davies",
+    "Benjamin William White": "Ben White", "Chukwunonso Tristan Madueke": "Noni Madueke",
+    "Damián Emiliano Martínez Romero": "Emiliano Martínez", "Daniel Muñoz Mejía": "Daniel Muñoz",
+    "Diego Alexander Gómez Amarilla": "Diego Gómez", "Dominic Ayodele Solanke-Mitchell": "Dominic Solanke",
+    "Edward Keddar Nketiah": "Eddie Nketiah", "Emiliano Buendía Stati": "Emiliano Buendía", "Enzo Jérémy Le Fée": "Enzo Le Fée",
+    "Ezri Konsa Ngoyo": "Ezri Konsa", "Issahaku Abdul Fatawu": "Abdul Fatawu", "Jan Paul van Hecke": "Jan Paul van Hecke",
+    "Jefferson Andrés Lerma Solís": "Jefferson Lerma", "Joseph George Willock": "Joe Willock",
+    "Joseph Paul Gelhardt": "Joe Gelhardt", "José María Andrés Baixauli": "Chema Andrés",
+    "Julio César Enciso Espínola": "Julio Enciso", "Jørgen Strand Larsen": "Jørgen Strand Larsen",
+    "Kouassi Ryan Sessegnon": "Ryan Sessegnon", "Mathis Rayan Cherki": "Rayan Cherki", "Maxim De Cuyper": "Maxim De Cuyper",
+    "Mouhamadou Habib Diarra": "Habib Diarra", "Nilson David Angulo Ramírez": "Nilson Angulo",
+    "Oliver Robert McBurnie": "Oli McBurnie", "Oluwasemilogo Adesewo Ibidapo Ajayi": "Semi Ajayi",
+    "Philip Walter Foden": "Phil Foden", "Solomon Brandon Michael Clarke Thomas-Asante": "Brandon Thomas-Asante",
+}
+
 
 class OutOfRequests(Exception):
     """The daily allowance is used up."""
@@ -103,9 +122,15 @@ def club(team):
 
 
 def name(player):
-    """The usual name, or the full one if that only gives an initial, such as "B. Fernandes"."""
-    short, full = player["name"], player.get("fullName")
-    return full if full and "." in short.split(" ")[0] else short
+    """What supporters call a player. Highlightly often gives only "R. Cherki" and the full "Mathis Rayan Cherki"."""
+    short, full = player["name"], player.get("fullName") or ""
+    if full in KNOWN or short in KNOWN:
+        return KNOWN.get(full) or KNOWN[short]
+    initial, _, surname = short.partition(" ")
+    if "." not in initial or not surname or not full:
+        return short
+    first = next((word for word in full.split() if word[0] == initial[0]), full.split()[0])
+    return full if first == surname else f"{first} {surname}"
 
 
 def fits(found, game):
