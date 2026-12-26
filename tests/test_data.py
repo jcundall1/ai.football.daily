@@ -108,6 +108,38 @@ def test_cover_picks_the_biggest_result():
     assert cards.ranked_matches([results(("Leeds", "1-0", "Hull"), ("Brighton", "4-0", "Ipswich"))])[0][0] == "Brighton"
 
 
+def fixtures_only(places):
+    """Three matches tomorrow in kick-off order, with `places` as each match's (home, away) league positions."""
+    matches = [match(n, f"2026-12-27T1{n}:00:00Z", "TIMED") for n in (2, 5, 7)]
+    table = [{"position": place, "team": m[side]} for m, pair in zip(matches, places)
+             for side, place in zip(("homeTeam", "awayTeam"), pair)]
+    return data.make_boards(matches, [{"type": "TOTAL", "table": table}] if places else [], set(), NOW)
+
+
+@pytest.mark.parametrize("places, order", [
+    ([(7, 5), (17, 3), (8, 2)], [7, 2, 5]),  # highest-placed pair first
+    ([(9, 9), (8, 2), (6, 4)], [7, 5, 2]),  # level totals: later kick-off first
+    ([], [7, 5, 2])])  # no table: latest kick-off first
+def test_fixture_cover_picks_the_highest_placed_teams(places, order, tmp_path):
+    boards = fixtures_only(places)
+    assert [row[0] for row in cards.ranked_matches(boards)] == [f"Home {n}" for n in order]
+    assert [b.category for b in boards] == ["Fixtures"]  # no table slide
+    assert [row[1] for row in boards[0].rows] == ["12:00", "15:00", "17:00"]  # the list stays in kick-off order
+    assert len(cards.render(boards, "26 December 2026", tmp_path)) == 3
+
+
+def test_level_fixtures_prefer_tv_then_the_latest_kick_off():
+    rows = [("A", "12:30", "B"), ("C", "15:00", "D"), ("E", "17:30", "F"), ("G", "20:00", "H"), ("I", "TBC", "J")]
+    channels = ["TNT Sports", "Not live on TV", "", "Not live on TV", ""]  # "" is live, on a channel we can't be sure of
+    board = data.Board("Fixtures", "", "", rows, [], channels)
+    assert [row[0] for row in cards.ranked_matches([board])] == ["E", "A", "I", "G", "C"]
+
+
+def test_level_results_stay_in_kick_off_order():
+    rows = [("Leeds", "1-0", "Hull"), ("Arsenal", "0-1", "Fulham")]
+    assert cards.ranked_matches([results(*rows)]) == rows
+
+
 @pytest.mark.parametrize("name, expected", [
     ("Manchester United FC", "Man United"), ("Man City", "Man City"), ("Nottingham", "Nott'm Forest"),
     ("Tottenham", "Spurs"), ("Brighton Hove", "Brighton"), ("New Town FC", "New Town FC")])

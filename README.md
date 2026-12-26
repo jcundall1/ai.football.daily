@@ -22,7 +22,10 @@ After the day's last match, the bot collects the latest data, draws a set of sli
    worked out from the league's published broadcast agreements.
 3. **Design:** Python and Pillow draw the slides, using ready-made artwork for each club's 2026/27 kits. The kit shown
    for a match is an estimate based on avoiding colour clashes.
-4. **Publishing:** the carousel is posted through Instagram's official API and recorded so that it isn't posted twice.
+4. **Cover match:** results take priority, ranked by winning margin, total goals and upsets. When there are only
+   fixtures, the cover shows the highest-placed pair of teams in the table. Ties go to a match on UK TV, then to the
+   latest kick-off.
+5. **Publishing:** the carousel is posted through Instagram's official API and recorded so that it isn't posted twice.
 
 ## Use of AI
 

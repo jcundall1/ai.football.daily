@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import clubs, config
+from . import clubs, config, tv
 from .data import Board
 
 SIZE = W, H = (1080, 1350)  # 4:5, the tallest feed shape
@@ -88,14 +88,21 @@ def paste_shirt(image, kit, x, y, size):
 
 
 def ranked_matches(boards):
-    """Most interesting first: big wins, lots of goals and upsets score highest. The first goes on the cover."""
+    """Most interesting first; the first goes on the cover.
+
+    For results, big wins, lots of goals and upsets score highest. For fixtures, it's the highest-placed pair of teams,
+    then matches on UK TV, then the latest kick-off. Level results stay in kick-off order.
+    """
     board = boards[0]
     positions = {row[1]: int(row[0]) for b in boards if b.category == "Table" for row in b.rows}
+    channels = dict(zip(board.rows, board.channels))
 
     def interest(row):
         home, score, away = row
         if board.category == "Fixtures":
-            return -(positions.get(home, 10) + positions.get(away, 10))
+            # An empty channel means live, but the broadcaster isn't certain; only tv.NONE means not shown
+            return (-(board.positions.get(home, 10) + board.positions.get(away, 10)),
+                    channels.get(row) != tv.NONE, "" if score == "TBC" else score)
         a, b = map(int, score.split("-"))
         winner, loser = (home, away) if a > b else (away, home)
         upset = a != b and positions.get(winner, 0) - positions.get(loser, 0) >= 8

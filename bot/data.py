@@ -4,7 +4,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 import requests
 
@@ -21,6 +21,7 @@ class Board:
     rows: List[Tuple[str, ...]]
     ids: List[str]
     channels: List[str] = field(default_factory=list)  # fixtures only: who is showing each match in the UK
+    positions: Dict[str, int] = field(default_factory=dict)  # fixtures only: league places, to choose the cover
 
 
 class NotYet(Exception):
@@ -68,6 +69,7 @@ def name(team):
 
 def make_boards(matches, standings, used, now):
     boards = []
+    table = next((s["table"] for s in standings if s["type"] == "TOTAL"), [])
     matches = sorted(matches, key=lambda m: (m["utcDate"], name(m["homeTeam"])))
 
     # Yesterday's results are included unless already posted, in case a match ended after the last run
@@ -81,7 +83,6 @@ def make_boards(matches, standings, used, now):
              name(m["awayTeam"])) for m in results], [f"match:{m['id']}" for m in results]))
 
         # The table only changes when there are results
-        table = next((s["table"] for s in standings if s["type"] == "TOTAL"), [])
         if len(table) == 20:
             boards.append(Board("Table", "League table", f"As of {day(now)}", [
                 (str(t["position"]), name(t["team"]), str(t["playedGames"]), f"{t['goalDifference']:+d}" if t["goalDifference"] else "0",
@@ -90,9 +91,11 @@ def make_boards(matches, standings, used, now):
     tomorrow = now.date() + timedelta(days=1)
     fixtures = [m for m in matches if m["status"] in ("SCHEDULED", "TIMED") and local(m).date() == tomorrow]
     if fixtures:
+        playing = {name(m[side]) for m in fixtures for side in ("homeTeam", "awayTeam")}
         boards.append(Board("Fixtures", f"{local(fixtures[0]):%A}'s fixtures", f"{day(local(fixtures[0]))}, UK times", [
             (name(m["homeTeam"]), f"{local(m):%H:%M}" if m["status"] == "TIMED" else "TBC", name(m["awayTeam"]))
-            for m in fixtures], [], [tv.channel(m, matches) for m in fixtures]))
+            for m in fixtures], [], [tv.channel(m, matches) for m in fixtures],
+            {name(t["team"]): t["position"] for t in table if name(t["team"]) in playing}))
     return boards
 
 
