@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from . import config
 
 PLAYED = ("FINISHED", "AWARDED")
-COUNTS = "player-totals.json"  # in posts/: everyone's totals when the last player Reel went out
+COUNTS = "player-totals.json"  # in posts/: everyone's totals, and the matches counted in them
 OVER = PLAYED + ("POSTPONED", "CANCELLED", "SUSPENDED")
 
 
@@ -95,9 +95,10 @@ def decide_reel(now, posts, publishing, token, fetch=fetch):
     return count >= config.REEL_MIN_GAMES, f"{count} new games"
 
 
-def games_since(matches, saved, day):
-    """How many games were played after the date of the saved totals, up to `day`."""
-    return sum(m["status"] in PLAYED and date.fromisoformat(saved) < local(m).date() <= day for m in matches)
+def uncounted(matches, games, day):
+    """Matches played up to `day` that aren't in the saved totals, oldest first."""
+    found = [m for m in matches if m["status"] in PLAYED and local(m).date() <= day and m["id"] not in games]
+    return sorted(found, key=lambda m: (m["utcDate"], m["id"]))
 
 
 def decide_players(now, posts, publishing, token, fetch=fetch):
@@ -105,13 +106,14 @@ def decide_players(now, posts, publishing, token, fetch=fetch):
     if not publishing or not token:
         return False, "AUTOPLAYERS is not on" if token else "no football-data.org key"
     file = Path(posts) / COUNTS
-    if not file.exists():
-        return True, "saving the first totals"
+    saved = json.loads(file.read_text()) if file.exists() else {}
+    if not saved.get("complete"):
+        return True, "still counting earlier matches"
     try:
         matches = fetch(now, token, back=None)
     except (OSError, ValueError, KeyError) as err:
         return False, f"football-data.org failed ({type(err).__name__}), so trying again later"
-    count = games_since(matches, json.loads(file.read_text())["date"], reel_day(now))
+    count = len(uncounted(matches, saved["games"], reel_day(now)))
     return count >= config.PLAYERS_MIN_GAMES, f"{count} games since the last player Reel"
 
 

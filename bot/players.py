@@ -1,7 +1,7 @@
 """The player Reel, and slides to go with it: this week's goals, assists and clean sheets, and who they moved up.
 
-Runs once a week. The data service only gives totals for today, so each run saves them to compare with next time:
-`python -m bot.players build`, then `publish`. `check` shows what the data plan includes.
+Runs once a week. Totals are added up match by match and saved, so each match is only looked up once:
+`python -m bot.players catchup` counts the matches so far, then `build` and `publish` run every week.
 """
 import argparse
 import json
@@ -15,13 +15,14 @@ from pathlib import Path
 
 import requests
 
-from . import cards, clubs, config, data, gameweek, instagram, ready, standings, video
+from . import cards, clubs, config, data, gameweek, highlightly, instagram, ready, standings, video
 from .cards import font, text_fit
 from .standings import NotReady
 from .video import H, INK, LEFT, RIGHT, TOP, W, WHITE, ease, shirt, smooth
 
 SLIDES = "gameweek.json"  # the record of the slides
-LIMIT = 500  # players to ask for; more than ever score in a season
+COLUMNS = {"Most goals": 2, "Most assists": 3, "Clean sheets": 4}  # in a saved player: name, club, then these
+MAX_PROBLEMS = 5  # stop counting after this many matches with wrong figures, as something bigger is probably wrong
 
 
 @dataclass(frozen=True)
@@ -32,7 +33,6 @@ class Entry:
     added: int
     detail: str  # under the name
     game: str  # shown instead while something is being added
-    guessed: bool = False  # the earlier total isn't known
 
     @property
     def total(self):
@@ -61,28 +61,7 @@ def make_board(title, entries):
     # Sorted by the old totals first, so players who end up level keep their order
     entries = sorted(entries, key=lambda e: (-e.before, e.name))
     old, new = leaders(entries, lambda e: e.before), leaders(entries, lambda e: e.total)
-    unknown = [e.name for e in new if e.guessed]
-    if unknown:
-        raise NotReady(f"no earlier total for {', '.join(unknown)}, as the data plan returns too few players")
     return Board(title, old, new) if min(len(old), len(new)) >= 3 else None
-
-
-def read_scorers(reply, matches):
-    """Today's totals, in the form they are saved."""
-    players = {}
-    for item in reply["scorers"]:
-        key = str(item["player"]["id"])
-        _, _, goals, assists = players.get(key, ("", "", 0, 0))  # in case a transfer lists someone under both clubs
-        players[key] = (item["player"]["name"], standings.club(item["team"]),
-                        goals + (item.get("goals") or 0), assists + (item.get("assists") or 0))
-    goals = sum(sum(standings.as_game(m).goals) for m in matches if m["status"] in ready.PLAYED)
-    return {
-        # Own goals aren't listed, but a bigger gap means the data plan cut the list short
-        "all": sum(p[2] for p in players.values()) >= 0.9 * goals,
-        # A list of scorers only would miss anyone with assists but no goals, so assists couldn't be ranked
-        "assists": any(p[3] and not p[2] for p in players.values()),
-        "players": players,
-    }
 
 
 def season_of(matches):
@@ -97,18 +76,52 @@ def goals_by_club(games):
     return count
 
 
-def compare(matches, now, saved, day):
-    """({title: entries}, matches) for everything played after the saved totals, up to `day`."""
-    since = date.fromisoformat(saved["date"])
-    if saved["season"] != season_of(matches):  # a new season, so everyone started from nothing
-        saved = {"all": True, "assists": True, "players": {}}
-    played = sorted((m for m in matches if m["status"] in ready.PLAYED), key=lambda m: m["utcDate"])
-    earlier = [standings.as_game(m) for m in played if ready.local(m).date() <= since]
-    recent = [m for m in played if since < ready.local(m).date() <= day]
-    games = [standings.as_game(m) for m in recent]
+def load(posts, matches):
+    """The saved totals, or empty ones if there are none for this season."""
+    file = Path(posts) / ready.COUNTS
+    saved = json.loads(file.read_text()) if file.exists() else {}
+    if not saved or saved["season"] != season_of(matches):
+        saved = {"date": None, "season": season_of(matches), "complete": False, "games": [], "players": {}}
+    return saved
 
-    scored, results = goals_by_club(games), {}
-    for game in games:
+
+def add(players, more):
+    """Adds one set of player figures to another. A player who has moved is shown at the latest club."""
+    for key, (name, club, *figures) in more.items():
+        _, _, *earlier = players.get(key, (name, club, 0, 0, 0))
+        players[key] = [name, club, *(a + b for a, b in zip(earlier, figures))]
+
+
+def count(wanted, matches, done, stats=None):
+    """Looks up each wanted match, calling done(match, players) for each. Returns what went wrong, if anything."""
+    if not wanted:
+        return []
+    if not os.environ.get("HIGHLIGHTLY_KEY"):
+        raise NotReady("HIGHLIGHTLY_KEY is not set")
+    stats, problems = stats or highlightly.Client(), []
+    try:
+        ids = stats.games(min(m["utcDate"] for m in matches)[:4])
+        for match in wanted:
+            game = standings.as_game(match)
+            try:
+                if (game.home, game.away) not in ids:
+                    raise highlightly.Mismatch("not listed as finished")
+                done(match, stats.players(ids[game.home, game.away], game))
+            except highlightly.Mismatch as err:
+                problems.append(f"{game.home} v {game.away}: {err}")
+                if len(problems) >= MAX_PROBLEMS:
+                    break
+    except highlightly.OutOfRequests as err:
+        problems.append(str(err))
+    except requests.RequestException as err:  # what has been counted so far is still worth saving
+        problems.append(f"Highlightly failed ({type(err).__name__}: {err})")
+    return problems
+
+
+def compare(saved, gained, recent):
+    """{title: entries} from the saved totals and what players gained in the recent matches."""
+    results = {}
+    for game in map(standings.as_game, recent):
         for club in (game.home, game.away):
             results.setdefault(club, []).append("{} {}-{} {}".format(game.home, *game.goals, game.away))
 
@@ -116,34 +129,12 @@ def compare(matches, now, saved, day):
         found = results.get(club, [])
         return found[0] if len(found) == 1 else f"{club}, {len(found)} games"
 
-    def total(players):
-        return sum(p[2] for p in players.values())
-    gained = total(now["players"]) - total(saved["players"])
-    # Own goals aren't in the list, so it never quite matches the scores
-    if gained < (0.75 * sum(scored.values()) if now["all"] and saved["all"] else 1):
-        raise NotReady("the scorers list doesn't include the latest games yet")
-
-    def entries(column):
-        for key, player in now["players"].items():
-            name, club, value = player[0], player[1], player[column]
-            before = saved["players"].get(key)
-            # Totals are sometimes corrected, so nobody is shown gaining more than their club scored
-            most = sum(scored[c] for c in {club, before[1] if before else club})
-            added = max(0, min(value - (before[column] if before else 0), most))
-            yield Entry(name, club, value - added, added, club, latest(club), before is None and not saved["all"])
-
-    def clean_sheets():
-        kept = [Counter(club for g in part for club, _, against in g.sides() if against == 0) for part in (earlier, games)]
-        count = Counter(club for g in earlier + games for club in (g.home, g.away))
-        for club in count:
-            yield Entry(club, club, kept[0][club], kept[1][club], f"{count[club]} games", latest(club))
-
-    lists = {"Most goals": list(entries(2))}
-    if now["assists"] and saved["assists"]:
-        lists["Most assists"] = list(entries(3))
-    # By club, because the data doesn't say which goalkeeper played
-    lists["Clean sheets"] = list(clean_sheets())
-    return lists, recent
+    def entry(key, column):
+        name, club = (gained.get(key) or saved["players"][key])[:2]
+        before, added = (group[key][column] if key in group else 0 for group in (saved["players"], gained))
+        return Entry(name, club, before, added, club, latest(club))
+    everyone = sorted({*saved["players"], *gained})
+    return {title: [entry(key, column) for key in everyone] for title, column in COLUMNS.items()}
 
 
 def make_boards(lists):
@@ -258,19 +249,41 @@ def make_caption(reel):
     return "\n".join(lines + ["", "Who will finish top?", "", " ".join(tags[:config.MAX_HASHTAGS])])
 
 
-def check(args):
-    """Says what the data plan includes, without building anything."""
-    client = data.Client()
-    now = read_scorers(client.get("scorers", limit=LIMIT), client.get("matches")["matches"])
-    top = sorted(now["players"].values(), key=lambda p: -p[2])[:3]
-    print(f"Players returned: {len(now['players'])}{'' if now['all'] else ' (cut short)'}")
-    print("Top scorers:", ", ".join(f"{name} {goals}" for name, _, goals, _ in top))
-    creators = sorted(now["players"].values(), key=lambda p: -p[3])[:3]
-    print("Assists:", ", ".join(f"{name} {assists}" for name, _, _, assists in creators) if now["assists"]
-          else "missing, or only given for players who have also scored, so that list will be left out")
-    # If this gives lower totals, earlier weeks can be looked up and wouldn't need saving
-    past = client.get("scorers", limit=3, matchday=5)["scorers"]
-    print("Asked for matchday 5 only:", ", ".join(f"{p['player']['name']} {p['goals']}" for p in past))
+def season_matches():
+    return data.Client().get("matches")["matches"]
+
+
+def catch_up(args, matches, day, file):
+    """Counts the matches from more than a week ago, so the first Reel can show the week since. Can take a few days."""
+    saved, until = load(args.posts, matches), day - timedelta(days=7)
+    wanted = ready.uncounted(matches, saved["games"], until)
+    file.parent.mkdir(parents=True, exist_ok=True)
+
+    def save():
+        file.write_text(json.dumps(saved, ensure_ascii=False))
+
+    def done(match, players):
+        add(saved["players"], players)
+        saved["games"].append(match["id"])
+        save()  # every time, so a run that is stopped loses nothing
+    problems = count(wanted, matches, done)
+    left = len(ready.uncounted(matches, saved["games"], until))
+    saved.update(date=str(until), complete=not left)
+    save()
+    print(f"Counted {len(saved['games'])} matches, {left} still to do")
+    for problem in problems:
+        print(f"- {problem}")
+    for title, column in COLUMNS.items():
+        top = sorted(saved["players"].values(), key=lambda p: -p[column])[:5]
+        print(f"{title} so far: {', '.join(f'{p[0]} {p[column]}' for p in top)}")
+
+
+def catchup(args):
+    matches, day = season_matches(), ready.reel_day()
+    if load(args.posts, matches)["complete"]:
+        print("Already up to date. The weekly run counts new matches")
+        return
+    catch_up(args, matches, day, Path(args.posts) / ready.COUNTS)
 
 
 def build(args):
@@ -278,36 +291,34 @@ def build(args):
     # Never publish what an earlier build left behind
     for old in ("players.json", "players.mp4", SLIDES, ready.COUNTS):
         (folder / old).unlink(missing_ok=True)
-    client = data.Client()
-    matches = client.get("matches")["matches"]  # the whole season
-    if any(ready.local(m).date() > day and m["status"] not in ("SCHEDULED", "TIMED", "POSTPONED", "CANCELLED") for m in matches):
-        raise NotReady("a match has started today, so the totals are changing. Run it on a morning")
-    now = read_scorers(client.get("scorers", limit=LIMIT), matches)
-    totals = json.dumps({"date": str(day), "season": season_of(matches), **now}, ensure_ascii=False)
-    file = Path(args.posts) / ready.COUNTS
-    if not file.exists():
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / ready.COUNTS).write_text(totals)
-        print(f"No earlier totals to compare with. Publishing will save today's {len(now['players'])} players, for the next Reel")
+    matches = season_matches()
+    saved = load(args.posts, matches)
+    if not saved["complete"]:
+        return catch_up(args, matches, day, folder / ready.COUNTS)
+    recent = ready.uncounted(matches, saved["games"], day)
+    if len(recent) < config.PLAYERS_MIN_GAMES:
+        print(f"{len(recent)} games since the last totals, so there is no player Reel")
         return
-    saved = json.loads(file.read_text())
-    waiting = ready.games_since(matches, saved["date"], day)
-    if waiting < config.PLAYERS_MIN_GAMES:
-        print(f"{waiting} games since the last totals, so there is no player Reel")
-        return
-    lists, recent = compare(matches, now, saved, day)
+    gained = {}
+    problems = count(recent, matches, lambda match, players: add(gained, players))
+    if problems:  # everyone must be right, so one bad match holds up the whole week
+        raise NotReady("; ".join(problems))
+    lists = compare(saved, gained, recent)
     build_reel(lists, recent, saved, day, folder)
     build_slides(lists, recent, day, folder)
-    (folder / ready.COUNTS).write_text(totals)
+    add(saved["players"], gained)
+    saved.update(date=str(day), games=saved["games"] + [m["id"] for m in recent])
+    (folder / ready.COUNTS).write_text(json.dumps(saved, ensure_ascii=False))
 
 
 def build_reel(lists, recent, saved, day, folder):
+    folder.mkdir(parents=True, exist_ok=True)
     boards = make_boards(lists)
     if not any(b.title != "Clean sheets" for b in boards):
-        raise NotReady("there are too few leaders to show")
+        print("No Reel this week: too few players had scored before these matches to show who moved")
+        return
     this_week = date.fromisoformat(saved["date"]) >= day - timedelta(days=7)
     reel = PlayerReel(boards, f"{day.day} {day:%B %Y}", "this week's games" if this_week else "the latest games")
-    folder.mkdir(parents=True, exist_ok=True)
     reel.save(folder / "players.mp4")
     (folder / "players.json").write_text(json.dumps({
         "date": str(day), "caption": make_caption(reel), "games": [m["id"] for m in recent],
@@ -361,7 +372,7 @@ def publish(args):
 
 def main():
     parser = argparse.ArgumentParser(prog="bot.players")
-    parser.add_argument("command", choices=("check", "build", "publish"))
+    parser.add_argument("command", choices=("catchup", "build", "publish"))
     parser.add_argument("--out", default="build", help="where the video goes; never committed")
     parser.add_argument("--posts", default="posts", help="where published Reels and the last totals are kept")
     parser.add_argument("--image-base", help="public URL of the repository's files, to publish the slides from")
@@ -369,7 +380,7 @@ def main():
     if args.command == "publish":
         return publish(args)
     try:
-        {"check": check, "build": build}[args.command](args)
+        {"catchup": catchup, "build": build}[args.command](args)
     except (NotReady, requests.RequestException, KeyError, TypeError, ValueError) as err:
         # Nothing is left to publish. A scheduled run tries again later; a manual one should show the failure.
         sys.exit(f"No player Reel yet: {type(err).__name__}: {err}")

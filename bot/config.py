@@ -7,6 +7,7 @@ MAX_HASHTAGS = 5  # Instagram reportedly allows no more than this
 
 # First choice: results, table and fixtures. News feeds are used only when this has nothing to show.
 DATA_URL = "https://api.football-data.org/v4"
+STATS_URL = "https://soccer.highlightly.net"  # goals, assists and clean sheets by player, for the player Reel
 
 FEEDS = {
     "BBC Sport": "https://feeds.bbci.co.uk/sport/football/premier-league/rss.xml",

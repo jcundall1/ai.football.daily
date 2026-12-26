@@ -3,8 +3,9 @@ from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+import requests
 
-from bot import config, gameweek, instagram, players, ready, standings
+from bot import config, gameweek, highlightly, instagram, players, ready, standings
 from bot.players import Entry
 from bot.standings import NotReady
 from test_reel import CLUBS, match
@@ -20,33 +21,30 @@ def season():
             + [match(40, "2026-12-30", *PAIRS[0], None, None, "TIMED")])
 
 
-def scorers(*rows):
-    """(id, club number, goals, assists)"""
-    return {"scorers": [{"player": {"id": n, "name": f"Player {n}"}, "team": {"name": CLUBS[c]}, "goals": g, "assists": a}
-                        for n, c, g, a in rows]}
+def figures(matches):
+    """In each match one home player gets every home goal and another the assists; an away player gets the away goals."""
+    found = {}
+    for m in matches:
+        game = standings.as_game(m)
+        (home, a, _), (away, b, _) = game.sides()
+        n = CLUBS.index(home)
+        players.add(found, {f"s{n}": [f"Scorer {n}", home, a, 0, 0], f"a{n}": [f"Assister {n}", home, 0, a, 0],
+                            f"k{n}": [f"Keeper {n}", home, 0, 0, int(b == 0)],
+                            f"v{n}": [f"Visitor {n}", away, b, 0, 0]})
+    return found
 
 
-def before():
-    return scorers(*[(n, n * 2, 3, 0) for n in range(10)], *[(50 + n, n * 2, 0, 3) for n in range(10)])
+def saved():
+    return {"date": str(LAST), "season": None, "complete": True, "games": list(range(10)), "players": figures(season()[:10])}
 
 
-def after():
-    """Each home scorer gets both goals; ten new players score the away goals. Assists go to the same people."""
-    return scorers(*[(n, n * 2, 5, 0) for n in range(10)], *[(50 + n, n * 2, 0, 5) for n in range(10)],
-                   *[(100 + n, n * 2 + 1, 1, None) for n in range(10)])
+def compare(matches=None):
+    recent = ready.uncounted(matches or season(), saved()["games"], DAY)
+    return players.compare(saved(), figures(recent), recent), recent
 
 
-def saved(reply=None):
-    return json.loads(json.dumps({"date": str(LAST), "season": None, **players.read_scorers(reply or before(), season()[:10])}))
-
-
-def compare(now=None, was=None, matches=None):
-    matches = matches or season()
-    return players.compare(matches, players.read_scorers(now or after(), matches), was or saved(), DAY)
-
-
-def boards(now=None, was=None, matches=None):
-    return {b.title: b for b in players.make_boards(compare(now, was, matches)[0])}
+def boards(matches=None):
+    return {b.title: b for b in players.make_boards(compare(matches)[0])}
 
 
 def entry(name, before, added=0, club="Arsenal"):
@@ -77,52 +75,29 @@ def test_totals_before_and_after():
     found = boards()
     goals = found["Most goals"]
     assert {(e.before, e.added) for e in goals.old} == {(3, 2)}
-    assert goals.old[0].game == "{} 2-1 {}".format(*PAIRS[int(goals.old[0].name.split()[1])])
+    assert goals.old[0].game == "{} 2-1 {}".format(*next(p for p in PAIRS if p[0] == goals.old[0].club))
     assert {(e.before, e.added) for e in found["Most assists"].new} == {(3, 2)}
     sheets = found["Clean sheets"]
-    assert {(e.before, e.added, e.detail) for e in sheets.new} == {(1, 0, "2 games")}
+    assert {(e.before, e.added) for e in sheets.new} == {(1, 0)}
+    assert sheets.new[0].name.startswith("Keeper") and sheets.new[0].detail == sheets.new[0].club
 
 
 def test_later_games_are_ignored_and_two_games_are_counted():
-    extra = season() + [match(30, "2026-12-28", *PAIRS[0][::-1], 0, 0)]
-    first = next(e for e in boards(matches=extra)["Clean sheets"].new if e.name == PAIRS[0][0])
+    extra = season() + [match(30, "2026-12-28", *PAIRS[0], 0, 0), match(31, "2026-12-29", *PAIRS[0], 9, 0)]
+    first = next(e for e in boards(extra)["Clean sheets"].new if e.club == PAIRS[0][0])
     assert (first.before, first.added, first.game) == (1, 1, f"{PAIRS[0][0]}, 2 games")
 
 
-def test_scorers_that_lag_behind_are_refused():
-    with pytest.raises(NotReady, match="latest games"):
-        boards(now=before())
+def test_a_player_who_moves_keeps_the_total_at_the_new_club():
+    totals = {"1": ["A", "Leeds", 3, 1, 0]}
+    players.add(totals, {"1": ["A", "Arsenal", 1, 0, 0]})
+    assert totals == {"1": ["A", "Arsenal", 4, 1, 0]}
 
 
-def test_correction_is_not_shown_as_new_goals():
-    now = after()
-    now["scorers"][0]["goals"] = 8  # five more than last time, but the club only scored two
-    now["scorers"][1]["goals"] = 2  # one taken away
-    found = {e.name: (e.before, e.added) for e in boards(now=now)["Most goals"].new}
-    assert found["Player 0"] == (6, 2) and found.get("Player 1", (2, 0)) == (2, 0)
-
-
-def test_assists_need_players_without_goals():
-    """Otherwise the list leaves out anyone who has only made goals."""
-    now = after()
-    now["scorers"] = [s for s in now["scorers"] if s["goals"]]
-    now["scorers"][0]["assists"] = 9
-    assert set(boards(now=now)) == {"Most goals", "Clean sheets"}
-
-
-def test_list_cut_short_by_the_data_plan():
-    short = scorers(*[(n, n * 2, 3, 0) for n in range(5)])
-    assert not players.read_scorers(short, season()[:10])["all"] and players.read_scorers(before(), season()[:10])["all"]
-    with pytest.raises(NotReady, match="no earlier total"):
-        boards(was=saved(short))
-
-
-def test_new_season_starts_from_nothing():
-    old = {**saved(), "season": 1}
-    matches = [{**m, "season": {"id": 2}} for m in season()[10:]]
-    found, _ = players.compare(matches, players.read_scorers(scorers(*[(n, n * 2, 2, 0) for n in range(10)], *[
-        (100 + n, n * 2 + 1, 1, 0) for n in range(10)]), matches), old, DAY)
-    assert players.make_boards(found) == []  # nobody was on a list before, so there is nothing to compare
+def test_a_new_season_starts_from_nothing(tmp_path):
+    (tmp_path / ready.COUNTS).write_text(json.dumps({**saved(), "season": 1}))
+    now = players.load(tmp_path, [{"season": {"id": 2}}])
+    assert not now["complete"] and not now["games"] and not now["players"] and now["season"] == 2
 
 
 def test_every_moment_can_be_drawn():
@@ -159,68 +134,155 @@ def test_when_it_goes_ahead(tmp_path):
         return ready.decide_players(now, tmp_path, on, token, fetch)[0]
     assert not go(on=False) and not go(token="")
     assert go()  # nothing saved yet
-    (tmp_path / ready.COUNTS).write_text(json.dumps({"date": str(LAST)}))
+    (tmp_path / ready.COUNTS).write_text(json.dumps({**saved(), "complete": False}))
+    assert go(matches=season()[:10])
+    (tmp_path / ready.COUNTS).write_text(json.dumps(saved()))
     assert go() and not go(matches=season()[:17]) and not go(error=OSError())
-    (tmp_path / ready.COUNTS).write_text(json.dumps({"date": str(DAY)}))
+    (tmp_path / ready.COUNTS).write_text(json.dumps({**saved(), "games": list(range(40))}))
     assert not go()
 
 
-def test_first_run_saves_totals_then_the_next_posts(tmp_path, monkeypatch):
-    replies = {"matches": {"matches": season()[:10]}, "scorers": before()}
-    today, sent = [LAST], []
-    monkeypatch.setattr(players.data.Client, "get", lambda self, path, **k: replies[path])
+class Stats:
+    """Stands in for Highlightly, with a daily allowance and matches that have wrong figures."""
+    def __init__(self, matches, allowed=99, wrong=()):
+        self.matches, self.allowed, self.wrong = matches, allowed, wrong
+
+    def games(self, season):
+        assert season == "2026"
+        return {(m["homeTeam"]["name"], m["awayTeam"]["name"]): m["id"] for m in self.matches if m["status"] == "FINISHED"}
+
+    def players(self, id, game):
+        if not self.allowed:
+            raise highlightly.OutOfRequests("used up")
+        self.allowed -= 1
+        if id in self.wrong:
+            raise highlightly.Mismatch("odd")
+        found = figures([match(0, "2026-12-01", game.home, game.away, *game.goals)])
+        return {key: row for key, row in found.items() if any(row[2:])}
+
+
+@pytest.fixture
+def bot(tmp_path, monkeypatch):
+    """Runs the commands against made-up services. `bot.stats` and `bot.matches` can be changed between runs."""
+    class Bot:
+        out, posts = tmp_path / "build", tmp_path / "posts"
+        matches, day, stats, reels, slides, fail = one_leg(), DAY, None, [], [], set()
+
+        def run(self, *command):
+            monkeypatch.setattr("sys.argv", ["players", *command, "--out", str(self.out), "--posts", str(self.posts),
+                                             "--image-base", "https://x/sha/"])
+            players.main()
+
+        def kept(self):
+            return json.loads((self.posts / ready.COUNTS).read_text())
+    it = Bot()
+    it.reels, it.slides, it.fail = [], [], set()
+
+    def send(kind, sent):
+        def publish(self, *args, **more):
+            if kind in it.fail:
+                raise instagram.InstagramError(kind)
+            sent.append(args)
+            return "99"
+        return publish
+    monkeypatch.setattr(players.data.Client, "get", lambda self, path, **k: {"matches": it.matches})
+    monkeypatch.setattr(highlightly, "Client", lambda: it.stats or Stats(it.matches))
     monkeypatch.setattr(players.PlayerReel, "save", lambda self, path: path.write_bytes(b"video"))
-    monkeypatch.setattr(ready, "reel_day", lambda now=None: today[0])
-    monkeypatch.setattr(instagram.Instagram, "publish_reel", lambda self, *a: sent.append(a) or "99")
-    slides, down = [], [True]
-
-    def post_slides(self, urls, caption, ai):
-        if down[0]:
-            raise instagram.InstagramError("slides")
-        slides.append((urls, caption, ai))
-        return "88"
-    monkeypatch.setattr(instagram.Instagram, "publish", post_slides)
+    monkeypatch.setattr(ready, "reel_day", lambda now=None: it.day)
+    monkeypatch.setattr(instagram.Instagram, "publish_reel", send("reel", it.reels))
+    monkeypatch.setattr(instagram.Instagram, "publish", send("slides", it.slides))
     monkeypatch.setenv("INSTAGRAM_TOKEN", "t")
-    out, posts = tmp_path / "build", tmp_path / "posts"
+    monkeypatch.setenv("HIGHLIGHTLY_KEY", "k")
+    return it
 
-    def run(command):
-        monkeypatch.setattr("sys.argv", ["players", command, "--out", str(out), "--posts", str(posts), "--image-base", "https://x/sha/"])
-        players.main()
 
-    def kept():
-        return json.loads((posts / ready.COUNTS).read_text())["date"]
-    run("check")
-    run("build")
-    assert not posts.exists()  # looking alone saves nothing
-    run("publish")
-    assert not sent and kept() == str(LAST)
+def one_leg():
+    """As season(), but with the second round the other way round, as each pairing only happens once at each ground."""
+    return season()[:10] + [match(20 + n, "2026-12-27", a, h, 2, 1) for n, (h, a) in enumerate(PAIRS)]
 
-    today[0] = DAY
-    replies.update(matches={"matches": season()}, scorers=after())
-    run("build")
-    monkeypatch.setattr(instagram.Instagram, "publish_reel", lambda self, *a: (_ for _ in ()).throw(instagram.InstagramError("no")))
-    with pytest.raises(instagram.InstagramError):
-        run("publish")
-    assert kept() == str(LAST)  # a failed post doesn't lose the week
-    monkeypatch.setattr(instagram.Instagram, "publish_reel", lambda self, *a: sent.append(a) or "99")
+
+def test_catching_up_over_two_days_then_the_first_reel(bot, capsys):
+    bot.stats = Stats(bot.matches, allowed=6)
+    bot.run("catchup")
+    assert len(bot.kept()["games"]) == 6 and not bot.kept()["complete"] and "4 still to do" in capsys.readouterr().out
+    bot.stats = None
+    bot.run("catchup")
+    assert bot.kept()["games"] == list(range(10)) and bot.kept()["complete"] and bot.kept()["players"] == {
+        k: v for k, v in figures(bot.matches[:10]).items() if any(v[2:])}
+    before = bot.kept()
+    bot.run("catchup")  # nothing left to do
+    assert bot.kept() == before
+
+    bot.run("build")
+    assert bot.kept() == before  # looking alone saves nothing
+    bot.fail = {"reel"}
+    with pytest.raises(instagram.InstagramError, match="reel"):
+        bot.run("publish")
+    bot.fail = {"slides"}
     with pytest.raises(instagram.InstagramError, match="slides"):
-        run("publish")
-    assert kept() == str(LAST) and len(sent) == 1  # the Reel went out, and the slides are tried again
-    down[0] = False
-    run("publish")
-    run("publish")
-    urls, caption, ai = slides[0]
-    assert len(slides) == 1 and not ai and caption.startswith("Premier League gameweek round-up: 27 Dec\n")
+        bot.run("publish")
+    assert bot.kept() == before and len(bot.reels) == 1  # the Reel went out, and the slides are tried again
+    bot.fail = set()
+    bot.run("publish")
+    bot.run("publish")
+    (urls, caption), = bot.slides
+    assert len(bot.reels) == 1 and caption.startswith("Premier League gameweek round-up: 27 Dec\n")
     assert urls == [f"https://x/sha/posts/2026-12-28/gameweek/0{n}.jpg" for n in range(2)] + ["https://x/sha/assets/follow.jpg"]
-    assert all((out / u.split("sha/")[1]).exists() for u in urls[:-1])
-    record = json.loads((posts / str(DAY) / "players.json").read_text())
-    assert len(sent) == 1 and record["media_id"] == "99" and len(record["games"]) == 10 and kept() == str(DAY)
-    run("build")
-    assert [f.name for f in out.iterdir()] == ["posts"]  # nothing new, and nothing old left to publish
+    assert all((bot.out / u.split("sha/")[1]).exists() for u in urls[:-1])
+    record = json.loads((bot.posts / str(DAY) / "players.json").read_text())
+    assert record["media_id"] == "99" and len(record["games"]) == 10
+    after = bot.kept()
+    assert after["date"] == str(DAY) and len(after["games"]) == 20
+    assert sum(p[2] for p in after["players"].values()) == 60  # every goal of both rounds, once
+    bot.run("build")
+    assert [f.name for f in bot.out.iterdir()] == ["posts"]  # nothing new, and nothing old left to publish
 
-    replies["matches"] = {"matches": season() + [match(41, "2026-12-29", *PAIRS[1], 0, 0, "IN_PLAY")]}
-    with pytest.raises(SystemExit, match="started today"):
-        run("build")
+
+def test_one_bad_match_holds_up_the_week(bot):
+    bot.run("catchup")
+    bot.stats = Stats(bot.matches, wrong=[23])
+    with pytest.raises(SystemExit, match="odd"):
+        bot.run("build")
+    assert not (bot.out / "players.json").exists()
+    bot.stats = Stats([m for m in bot.matches if m["id"] != 24])
+    with pytest.raises(SystemExit, match="not listed as finished"):
+        bot.run("build")
+
+
+def test_catching_up_leaves_out_bad_matches_and_stops_if_there_are_many(bot, capsys):
+    bot.stats = Stats(bot.matches, wrong=[2])
+    bot.run("catchup")
+    assert len(bot.kept()["games"]) == 9 and not bot.kept()["complete"] and "odd" in capsys.readouterr().out
+    bot.posts.joinpath(ready.COUNTS).unlink()
+    bot.stats = Stats(bot.matches, wrong=range(10))
+    bot.run("catchup")
+    assert bot.stats.allowed == 99 - players.MAX_PROBLEMS
+
+
+def test_a_scheduled_run_can_catch_up_too(bot):
+    bot.run("build")
+    assert not bot.posts.exists()
+    bot.run("publish")
+    assert bot.kept()["complete"] and not bot.reels
+
+
+def test_a_dropped_connection_keeps_what_was_counted(bot, capsys):
+    class Dropped(Stats):
+        def players(self, id, game):
+            if id == 4:
+                raise requests.ConnectionError("gone")
+            return super().players(id, game)
+    bot.stats = Dropped(bot.matches)
+    bot.run("build")
+    bot.run("publish")
+    assert bot.kept()["games"] == [0, 1, 2, 3] and not bot.kept()["complete"] and not bot.reels and not bot.slides
+    assert "ConnectionError" in capsys.readouterr().out
+
+
+def test_a_missing_key_is_explained(bot, monkeypatch):
+    monkeypatch.delenv("HIGHLIGHTLY_KEY")
+    with pytest.raises(SystemExit, match="HIGHLIGHTLY_KEY is not set"):
+        bot.run("catchup")
 
 
 def test_gameweek_lists_everyone_who_gained():
@@ -236,9 +298,6 @@ def test_gameweek_refuses_figures_that_cannot_be_right():
     with pytest.raises(NotReady, match="Arsenal"):
         gameweek.added(twice, {"Arsenal": 2})
     assert gameweek.added(twice, {"Arsenal": 3})
-    unknown = Entry("C", "Arsenal", 0, 1, "", "", guessed=True)
-    with pytest.raises(NotReady, match="too few players"):
-        gameweek.added({"Most goals": [unknown]}, {"Arsenal": 3})
 
 
 def test_gameweek_dates():

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Post to Instagram, or save the first totals (untick to only look)
+        description: Post to Instagram, or save the totals so far (untick to only look)
         type: boolean
         default: false
 
@@ -38,16 +38,12 @@ jobs:
           cache-dependency-path: requirements-reel.lock
       - run: 'pip install --require-hashes --only-binary :all: -r requirements-reel.lock'
         if: steps.ready.outputs.go == 'true'
-      - name: Show what the data includes
-        if: github.event_name == 'workflow_dispatch'
-        run: python -m bot.players check
-        env:
-          FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
       - name: Build the Reel
         if: steps.ready.outputs.go == 'true'
         run: python -m bot.players build
         env:
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
+          HIGHLIGHTLY_KEY: ${{ secrets.HIGHLIGHTLY_KEY }}
       - name: Keep the video and slides to look at
         if: steps.ready.outputs.go == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

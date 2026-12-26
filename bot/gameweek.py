@@ -31,8 +31,6 @@ def added(lists, scored):
     for title, entries in lists.items():
         gained = sorted((e for e in entries if e.added), key=lambda e: (-e.added, e.name))
         if title != "Clean sheets":
-            if any(e.guessed for e in gained):
-                raise NotReady("the data plan returns too few players to list everyone")
             by_club = Counter()
             for entry in gained:
                 by_club[entry.club] += entry.added

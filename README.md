@@ -12,14 +12,15 @@ After the day's last match, the bot collects the latest data, draws a set of sli
 - **Fixtures:** the next day's matches, with UK kick-off times and TV channels
 - **News:** short summaries, only on days with no match data
 - **Table Reel:** the morning after, a short video that adds each result to the league table and shows who moved
-- **Player Reel:** once a week, a short video of the leaders for goals, assists and club clean sheets, and who moved
-- **Gameweek slides:** posted with the player Reel, listing everyone who scored or assisted and every club clean sheet
+- **Player Reel:** once a week, a short video of the leaders for goals, assists and goalkeepers' clean sheets, and who moved
+- **Gameweek slides:** posted with the player Reel, listing everyone who scored, assisted or kept a clean sheet
 
 ## How it works
 
 1. **Schedule:** GitHub Actions checks through the evening and goes ahead once the day's matches have finished.
 2. **Data:** scores, standings and fixtures come from [football-data.org](https://www.football-data.org). TV channels are
-   worked out from the league's published broadcast agreements.
+   worked out from the league's published broadcast agreements. Player figures come from
+   [Highlightly](https://highlightly.net), and each match is checked against its final score before it is counted.
 3. **Design:** Python and Pillow draw the slides, using ready-made artwork for each club's 2026/27 kits. The kit shown
    for a match is an estimate based on avoiding colour clashes.
 4. **Cover match:** results take priority, ranked by winning margin, total goals and upsets. When there are only
