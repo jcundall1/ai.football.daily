@@ -71,7 +71,8 @@ injuries_already_posted. Players in injured_players are known to be out: only th
 - The player is important to the team: the items call them a captain, a regular starter or a key player, or they are in \
 leading_players, which lists each club's top players for goals, assists and clean sheets. Everyone in injured_players counts as \
 important. If you can't tell, leave it out.
-Set "player" to the player's full name, spelled as in injured_players if listed there, and "returning" to true if the \
+Set "player" to the player's full name, spelled as in injured_players if listed there, never the surname alone unless \
+the player is known by one name. Set "club" to the club they play for, which may not be the only club in the story, and "returning" to true if the \
 player is returning or has returned.
 
 Check every item for each player in injured_players. A return is news when the club or manager confirms that the player \
@@ -126,7 +127,8 @@ something the sources don't state, is unkind to a real person, or is about a tra
 Set ok to false for a story with the category "Injury" unless its sources show that the injury is newly confirmed, or \
 that the player is confirmed to be returning or to have returned. Set it to false too if the same news is in \
 injuries_already_posted, if it is a new injury to someone in injured_players, or if neither the sources, leading_players \
-nor injured_players show that the player is important to the team.
+nor injured_players show that the player is important to the team, or if "player" isn't who the story is about or \
+"club" isn't the club they play for.
 
 Also set ok to false if any fact in the headline, even a small detail, is not stated by at least \
 {publishers} different publishers. Check each fact separately. Give the reason in a few words.
@@ -188,6 +190,7 @@ class Story(BaseModel):
     source_ids: List[int]
     details: List[str] = []  # supporting facts, for news only
     player: Optional[str] = None  # injury stories only
+    club: Optional[str] = None  # the player's, for injury stories only
     returning: bool = False  # or already returned
 
 
@@ -280,6 +283,12 @@ VAGUE = re.compile(r"\b(?:needs? to (?:improve|change|do)|gone wrong|going wrong
 OLD_INJURY = re.compile(r"\b(?:still|remains?|continues?|latest|update)\b", re.I)
 
 
+# Never allowed: match scores, account names, hashtags and web addresses. "4-6 weeks", "3-4-3" and "16-17 January" are fine.
+SCORE = re.compile(r"(?<![\d-])\d{1,2} ?[-\u2013] ?\d{1,2}(?![\w-])(?! (?:days?|weeks?|months?|games?|matches|years?|"
+                   r"Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\b)")
+LINK = re.compile(r"[@#]\w|https?:|www\.|\b[\w-]+\.(?:com|co|uk|org|net|tv|io|ly|me|app|info|bet)\b", re.I)
+
+
 def numbers(text):
     text = text.lower()
     found = {n.replace(",", "") for n in re.findall(r"\d+(?:[.,]\d+)*", text)}
@@ -299,6 +308,10 @@ def copied_run(text, source, length=6):
 
 def problem_with_text(text, sources, allowed=frozenset()):
     """What's wrong with a headline or detail, judged against its sources. Returns a reason, or None."""
+    if SCORE.search(text):
+        return "gives a match score"
+    if LINK.search(text):
+        return "contains an account name, hashtag or web address"
     hedge = HEDGES.search(text)
     if hedge and hedge.group() not in allowed:
         return f"not a confirmed fact ('{hedge.group()}')"
@@ -343,7 +356,27 @@ def problem_with(story, items):
         return "not a new injury or a return"
     if story.category == "Injury" and not story.player:
         return "doesn't say which player"
+    if story.category == "Injury" and (len(clubs.mentioned(story.club or "")) != 1 or not any(
+            clubs.mentioned(story.club)[0] in clubs.mentioned(s.full_text) for s in sources)):
+        return "doesn't say which club the player is at"
     return problem_with_text(story.headline, sources, OPEN if question else frozenset())
+
+
+def listed_name(player, club, known):
+    """A player's name as it is already listed, so that it's the same every time. A surname alone, on either side, only
+    matches someone at the same club."""
+    injured = [(p["name"], p["club"]) for p in known.get("injured_players", [])]
+    leading = [(name, team) for team, names in known.get("leading_players", {}).items() for name in names]
+    mine = news.plain(player).split()
+    for people in (injured, leading):
+        for name, _ in people:
+            if news.plain(name).split() == mine:
+                return name
+        found = {name for name, team in people if mine and team == club and news.plain(name).split()[-1] == mine[-1]
+                 and 1 in (len(mine), len(name.split()))}
+        if len(found) == 1:
+            return found.pop()
+    return player
 
 
 def write_draft(items, client, known=None):
@@ -361,7 +394,9 @@ def write_draft(items, client, known=None):
                 {"items": feed, **(known or {})}, Digest)
     passed = []
     for story in draft.stories:
-        story.player = listed.get(news.plain(story.player or ""), story.player)  # the same spelling every time
+        if story.player:
+            story.club = next(iter(clubs.mentioned(story.club or "")), story.club)
+            story.player = listed_name(story.player, story.club, known or {})
         reason = problem_with(story, by_id)
         if not reason and story.category == "Injury" and story.player in out and not story.returning:
             reason = "already known to be injured"
@@ -435,7 +470,7 @@ def review(passed, items, client, known=None, background=None):
         return []
     by_id = {i.id: i for i in items}
     reply = ask(client, CHECKER.format(publishers=config.MIN_PUBLISHERS), {**(known or {}), "stories": [
-        {"story": n, "category": s.category, "headline": s.headline, "details": s.details, "player": s.player,
+        {"story": n, "category": s.category, "headline": s.headline, "details": s.details, "player": s.player, "club": s.club,
          "background": background[n] if background else [],
          "sources": [{"publisher": by_id[i].source, "text": by_id[i].full_text} for i in s.source_ids]}
         for n, s in enumerate(passed)

@@ -52,10 +52,11 @@ def plain(text):
 
 
 def about(item, player):
-    """True if an item names a player: by surname, along with the first name or the club, as some surnames are common."""
+    """True if an item names a player: by surname, along with the first name or the club, as some surnames are common.
+    Someone listed by one name needs the club too, if we know it."""
     text, names = plain(item.full_text), plain(player["name"]).split()
     return bool(re.search(rf"\b{re.escape(names[-1])}\b", text)) and (
-        len(names) == 1 or bool(re.search(rf"\b{re.escape(names[0])}\b", text)) or player["club"] in clubs.mentioned(item.full_text))
+        (len(names) == 1 and not player["club"]) or (len(names) > 1 and bool(re.search(rf"\b{re.escape(names[0])}\b", text))) or player["club"] in clubs.mentioned(item.full_text))
 
 
 def watching(item, players):

@@ -9,7 +9,7 @@ from typing import Dict, List, Tuple
 import requests
 
 from . import config, tv
-from .ready import local, unfinished
+from .ready import PLAYED, local, unfinished
 
 
 @dataclass
@@ -99,11 +99,23 @@ def make_boards(matches, standings, used, now):
     return boards
 
 
-def collect(used, now, wait=False):
-    """Today's boards, or an empty list if there is no football or the service can't be reached.
+def table_problem(client, table):
+    """Why the table can't be shown beside the results, or None. It can lag behind them after full time."""
+    from . import standings  # here because standings.py uses this file
+    try:
+        played = [m for m in client.get("matches")["matches"] if m["status"] in PLAYED]
+        standings.check(standings.official(table), [standings.as_game(m) for m in played])
+    except (standings.NotReady, requests.RequestException, KeyError, TypeError, ValueError) as err:
+        return f"{type(err).__name__}: {err}"
+    return None
 
-    With `wait`, raises NotYet instead if a later run could do better.
+
+def collect(used, now, scheduled=False):
+    """Today's boards, or an empty list if there is no football.
+
+    A scheduled run raises NotYet if a later run could do better. By hand, a failure gives an empty list.
     """
+    wait = scheduled and now.hour < config.LAST_CALL
     if not os.environ.get("FOOTBALL_DATA_TOKEN"):
         print("FOOTBALL_DATA_TOKEN is not set", file=sys.stderr)
         return []
@@ -117,9 +129,16 @@ def collect(used, now, wait=False):
         # For an earlier date, today's table is only right if nobody has played since
         played_since = any(m["status"] == "FINISHED" and local(m).date() > now.date() for m in matches)
         standings = [] if played_since else client.get("standings")["standings"]
-        return make_boards(matches, standings, used, now)
+        boards = make_boards(matches, standings, used, now)
+        problem = table_problem(client, standings) if any(b.category == "Table" for b in boards) else None
+        if problem and wait:
+            raise NotYet(f"the table isn't ready ({problem})")
+        if problem:
+            print(f"warning: left out the table ({problem})", file=sys.stderr)
+            boards = [b for b in boards if b.category != "Table"]
+        return boards
     except (requests.RequestException, KeyError, TypeError, ValueError) as err:
-        if wait:
+        if scheduled:  # however late it is, as recording an empty day would stop later runs from trying
             raise NotYet(f"football-data.org failed ({type(err).__name__}: {err})")
         print(f"warning: football-data.org failed ({type(err).__name__}: {err})", file=sys.stderr)
         return []

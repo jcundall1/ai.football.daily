@@ -47,7 +47,7 @@ def item(id=1, title="Ten-man Villa win 2-0 at Chelsea", text="Alysson scored tw
 
 
 def story(**changes):
-    return write.Story(**{"headline": "Villa beat Chelsea 2-0", "category": "Record", "source_ids": [1, 2], **changes})
+    return write.Story(**{"headline": "Ten-man Villa win at Chelsea", "category": "Record", "source_ids": [1, 2], **changes})
 
 
 def two(text="Alysson scored twice on Monday.", other="Chelsea lost 2-0 to 10-man Villa."):
@@ -66,8 +66,14 @@ def test_feed_drops_old_and_non_news_items():
 
 @pytest.mark.parametrize("changes, reason", [
     ({}, None),
-    ({"headline": "10-man Villa beat Chelsea 2-0"}, None),  # digits match number words
-    ({"headline": "Villa beat Chelsea 3-0"}, "numbers"),
+    ({"headline": "10-man Villa beat Chelsea"}, None),  # digits match number words
+    ({"headline": "Villa sign 3 players"}, "numbers"),
+    ({"headline": "Villa beat Chelsea 2-0"}, "match score"),
+    ({"headline": "Was Villa's 2 \u2013 0 win deserved?", "category": "Talking point"}, "match score"),
+    ({"headline": "Should Villa keep playing 3-4-3?", "category": "Talking point"}, "numbers"),  # not taken for a score
+    ({"headline": "Follow @badguy for Villa news"}, "account name"),
+    ({"headline": "Get Villa tickets at bit.ly/x"}, "web address"),
+    ({"headline": "Get Villa tickets at example.co.uk"}, "web address"),
     ({"source_ids": [9]}, "source"),
     ({"source_ids": []}, "source"),
     ({"headline": "Villa could sign a striker"}, "not a confirmed fact"),
@@ -80,8 +86,10 @@ def test_feed_drops_old_and_non_news_items():
     ({"headline": "Who should start in goal for Villa?"}, "only a talking point"),
     ({"headline": "Villa need a new goalkeeper", "category": "Talking point"}, "only a talking point"),
     ({"headline": "Who should start in goal for Villa?", "category": "Talking point", "source_ids": [1]}, "only reported by"),
-    ({"headline": "Emery confirms Watkins injury", "category": "Injury", "player": "Ollie Watkins"}, None),
-    ({"headline": "Watkins returns from injury", "category": "Injury", "player": "Ollie Watkins"}, None),
+    ({"headline": "Emery confirms Watkins injury", "category": "Injury", "player": "Ollie Watkins", "club": "Aston Villa"}, None),
+    ({"headline": "Watkins returns from injury", "category": "Injury", "player": "Ollie Watkins", "club": "Aston Villa"}, None),
+    ({"headline": "Watkins returns from injury", "category": "Injury", "player": "Ollie Watkins"}, "which club"),
+    ({"headline": "Watkins returns from injury", "category": "Injury", "player": "Ollie Watkins", "club": "Leeds"}, "which club"),  # not in the sources
     ({"headline": "Watkins returns from injury", "category": "Injury"}, "which player"),
     ({"headline": "Watkins still out injured", "category": "Injury"}, "not a new injury"),
     ({"headline": "Watkins remains out for Villa", "category": "Injury"}, "not a new injury"),
@@ -121,7 +129,7 @@ def test_top_scorers_are_only_named_when_certain(tmp_path):
 
 def test_only_the_return_of_an_injured_player_is_news(server):
     def injury(player, returning):
-        return story(headline="Villa forward news", category="Injury", player=player, returning=returning).model_dump()
+        return story(headline="Villa forward news", category="Injury", player=player, club="Villa", returning=returning).model_dump()
     server.respond = lambda *a: claude_reply({"stories": [injury("Ollie Sesko", False), injury("Ollie Sesko", True), injury("New Man", False)],
                                               "back": ["Ollie Sesko", "Nobody Known", "Chris Wood"]})
     items = [item(text="Ollie Sesko is in the team."), item(2, text="Sesko starts for Villa.", source="Sky Sports")]
@@ -130,6 +138,33 @@ def test_only_the_return_of_an_injured_player_is_news(server):
     stories, back, _ = write.write_draft(items, client, known)
     assert [(s.player, s.returning) for s in stories] == [("Ollie Šeško", True), ("New Man", False)]
     assert back == ["Ollie Šeško"]  # nothing in the news mentions the others
+
+
+@pytest.mark.parametrize("text, blocked", [
+    ("Out for 4-6 weeks", False), ("Banned for 2-3 matches", False), ("Signed for the 2026-27 season", False), ("Played 16-17 January", False),
+    ("A fee of 5-6m", False), ("They lost 3 - 1", True), ("Won 10-0.", True), ("A 1-1 draw", True)])
+def test_only_scores_are_taken_for_scores(text, blocked):
+    assert bool(write.SCORE.search(text)) is blocked
+
+
+@pytest.mark.parametrize("player, club, expected", [
+    ("Saka", "Arsenal", "Bukayo Saka"),  # a surname becomes the full name
+    ("Saka", "Chelsea", "Saka"),  # but not someone at another club
+    ("Cole Palmer", "Chelsea", "Palmer"),  # already listed by surname, so the same player
+    ("Kasey Palmer", "Hull City", "Kasey Palmer"),
+    ("Benjamin Sesko", "Man United", "Benjamin \u0160e\u0161ko"),
+    ("Jacob Murphy", "Newcastle", "Jacob Murphy"),  # shares a surname and club with a different player
+    ("Murphy", "Newcastle", "Murphy")])  # could be either
+def test_injured_players_keep_one_name(player, club, expected):
+    known = {"injured_players": [{"name": "Palmer", "club": "Chelsea"}, {"name": "Benjamin \u0160e\u0161ko", "club": "Man United"}],
+             "leading_players": {"Arsenal": ["Bukayo Saka"], "Newcastle": ["Alex Murphy", "Josh Murphy"]}}
+    assert write.listed_name(player, club, known) == expected
+
+
+def test_a_player_listed_by_one_name_needs_the_club():
+    palmer = {"name": "Palmer", "club": "Chelsea"}
+    assert not news.about(item(title="Kasey Palmer joins Luton", text=""), palmer)
+    assert news.about(item(title="Palmer back for Chelsea", text=""), palmer)
 
 
 def test_match_results_are_not_a_kind_of_story():
@@ -161,7 +196,7 @@ def claude_reply(payload):
 
 
 def test_digest_keeps_only_stories_that_pass_both_checks(server):
-    good, invented, unfair = story(), story(headline="Villa win 5-0"), story(headline="Chelsea disgrace")
+    good, invented, unfair = story(), story(headline="Villa sign 5 players"), story(headline="Chelsea disgrace")
     replies = iter([
         {"stories": [s.model_dump() for s in (good, invented, unfair)], "back": []},
         {"verdicts": [{"story": 0, "ok": True, "reason": ""}, {"story": 1, "ok": False, "reason": "unfair"}]},
@@ -357,7 +392,7 @@ def test_a_search_is_not_repeated_when_the_check_fails(claude, tmp_path):
     def respond(method, path, form, raw):
         if "You add a few words" in raw:
             searches.append(raw)
-            return searched({"stories": [{"story": 0, "headline": "Champions Villa beat Chelsea 2-0", "details": [], "facts": [{"text": "Villa are champions", "urls": [BBC, SKY]}]}]}, BBC, SKY)
+            return searched({"stories": [{"story": 0, "headline": "Champions Villa win at Chelsea", "details": [], "facts": [{"text": "Villa are champions", "urls": [BBC, SKY]}]}]}, BBC, SKY)
         status, reply = normal(method, path, form, raw)
         if "last check before" not in raw:
             reply = claude_reply({"stories": [story().model_dump()], "back": [], "unexplained": ["Aston Villa"]})[1]
@@ -368,7 +403,7 @@ def test_a_search_is_not_repeated_when_the_check_fails(claude, tmp_path):
     with pytest.raises(anthropic.BadRequestError):
         write.todays_digest(items, EVENING, tmp_path, claude.client)
     claude.down = False
-    assert write.todays_digest(items, EVENING, tmp_path, claude.client)[1][0].headline == "Champions Villa beat Chelsea 2-0"
+    assert write.todays_digest(items, EVENING, tmp_path, claude.client)[1][0].headline == "Champions Villa win at Chelsea"
     assert len(searches) == 1 and claude.checked["stories"][0]["background"] == ["Villa are champions"]
 
 

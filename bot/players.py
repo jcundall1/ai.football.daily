@@ -109,13 +109,17 @@ def count(wanted, matches, done):
     try:
         ids = source.games(min(m["utcDate"] for m in matches)[:4])
         for match in wanted:
-            game = standings.as_game(match)
+            game, name = standings.as_game(match), f"match {match['id']}"
             try:
                 if (game.home, game.away) not in ids:
                     raise stats.Mismatch("not listed as finished")
                 done(match, source.players(ids[game.home, game.away], game))
             except stats.Mismatch as err:
-                problems.append(f"{game.home} v {game.away}: {err}")
+                if match["id"] in config.SKIP_PLAYER_FIGURES:
+                    print(f"Counting {game.home} v {game.away} ({name}) without player figures: {err}")
+                    done(match, {})
+                    continue
+                problems.append(f"{game.home} v {game.away} ({name}): {err}")
                 if len(problems) >= MAX_PROBLEMS:
                     break
     except stats.OutOfRequests as err:

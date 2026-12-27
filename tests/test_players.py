@@ -395,6 +395,18 @@ def test_one_bad_match_holds_up_the_week(bot):
         bot.run("build")
 
 
+def test_a_match_can_be_counted_without_player_figures(bot, monkeypatch, capsys):
+    monkeypatch.setattr(config, "SKIP_PLAYER_FIGURES", {2, 23})
+    bot.stats = Stats(bot.matches, wrong=[2, 23])
+    bot.run("catchup")
+    assert bot.kept()["complete"] and 2 in bot.kept()["games"] and "(match 2) without player figures" in capsys.readouterr().out
+    bot.run("build")
+    bot.run("publish")
+    assert len(bot.reels) == 1 and 23 in bot.kept()["games"]
+    missing = sum(sum(m["score"]["fullTime"].values()) for m in bot.matches if m["id"] in (2, 23))
+    assert sum(p[2] for p in bot.kept()["players"].values()) == 60 - missing
+
+
 def test_catching_up_leaves_out_bad_matches_and_stops_if_there_are_many(bot, capsys):
     bot.stats = Stats(bot.matches, wrong=[2])
     bot.run("catchup")

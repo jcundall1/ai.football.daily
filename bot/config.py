@@ -23,6 +23,11 @@ MAX_DETAILS = 3  # supporting facts for each news story
 
 MIN_PUBLISHERS = 2  # every fact must be reported by at least this many different publishers
 
+# Matches to count without their player figures, for when the stats service never corrects them and everything waits.
+# Add the match number that the Player Reel run reports, such as {560542}. Its goals, assists and clean sheets are then
+# missing from every total, so only use this as a last resort.
+SKIP_PLAYER_FIGURES = set()
+
 REEL_MIN_GAMES = 2  # the table Reel waits until there are this many new games to show
 
 CLAUDE_ATTEMPTS = 2  # most times a day that news may be written with Claude, manual tests included

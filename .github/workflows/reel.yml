@@ -1,8 +1,9 @@
 name: Table Reel
 on:
   schedule:
-    # The morning after a matchday, UK time. The first run that works posts; the rest do nothing.
-    - cron: "7,37 8-9 * * *"
+    # The day after a matchday, UK time. The first run that works posts; the rest do nothing. There are plenty because
+    # GitHub skips many scheduled runs.
+    - cron: "7,37 8-12 * * *"
       timezone: "Europe/London"
   workflow_dispatch:
     inputs:
@@ -17,7 +18,9 @@ on:
 
 permissions:
   contents: write
-concurrency: daily-post  # shared with the daily post, so the two never save to the repository at once
+concurrency:
+  group: daily-post  # shared by every post, so no two ever save to the repository at once
+  queue: max  # runs wait their turn; otherwise a third run would cancel the second
 
 jobs:
   reel:
@@ -71,4 +74,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p posts && git add posts
-          git diff --cached --quiet || { git commit -m "Record published Reel" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
+          git diff --cached --quiet || { git commit -m "Record published Reel" && git -c core.hooksPath=/dev/null pull --rebase origin "$GITHUB_REF_NAME" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }

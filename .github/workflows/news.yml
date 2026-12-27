@@ -14,7 +14,9 @@ on:
 
 permissions:
   contents: write
-concurrency: daily-post  # shared with the other posts, so no two ever save to the repository at once
+concurrency:
+  group: daily-post  # shared by every post, so no two ever save to the repository at once
+  queue: max  # runs wait their turn; otherwise a third run would cancel the second
 
 jobs:
   news:
@@ -71,7 +73,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           mkdir -p posts && git add posts
-          git diff --cached --quiet || { git commit -m "Add news slides for $(date -u +%F)" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
+          git diff --cached --quiet || { git commit -m "Add news slides for $(date -u +%F)" && git -c core.hooksPath=/dev/null pull --rebase origin "$GITHUB_REF_NAME" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Publish to Instagram
         # Scheduled runs post only once the AUTOPOST variable is "on"
@@ -86,4 +88,4 @@ jobs:
         if: steps.ready.outputs.go == 'true'
         run: |
           git add posts
-          git diff --cached --quiet || { git commit -m "Record news post" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
+          git diff --cached --quiet || { git commit -m "Record news post" && git -c core.hooksPath=/dev/null pull --rebase origin "$GITHUB_REF_NAME" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }

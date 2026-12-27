@@ -191,7 +191,7 @@ def bot(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from bot import __main__ as main
     state = SimpleNamespace(status="FINISHED", down=False, posted=[], digests=0, matches=True, news=([], [], []))
-    state.used = []
+    state.used, state.standings, state.season, state.more = [], [], None, []
     monkeypatch.setenv("FOOTBALL_DATA_TOKEN", "x")
     monkeypatch.setenv("INSTAGRAM_TOKEN", "x")
 
@@ -199,10 +199,12 @@ def bot(monkeypatch, tmp_path):
         if state.down:
             raise data.requests.ConnectionError("down")
         if path == "standings":
-            return {"standings": []}
+            return {"standings": state.standings}
+        if state.season and not params:
+            return {"matches": state.season}
         return {"matches": [{"id": 1, "utcDate": "2026-12-26T20:00:00Z", "status": state.status,
                              "homeTeam": {"name": "Newcastle"}, "awayTeam": {"name": "Man City"},
-                             "score": {"fullTime": {"home": 2, "away": 1}}}] if state.matches else []}
+                             "score": {"fullTime": {"home": 2, "away": 1}}}] + state.more if state.matches else []}
 
     def digest(items, now, known):
         state.digests += 1
@@ -216,6 +218,7 @@ def bot(monkeypatch, tmp_path):
             state.urls = urls
             return "99"
     monkeypatch.setattr(data.Client, "get", get)
+    monkeypatch.setattr(main, "fetch", lambda now, token: get(None, "matches")["matches"])
     monkeypatch.setattr(main.news, "collect", lambda used, watched: state.used.append(used) or ["item"])
     monkeypatch.setattr(main.write, "todays_digest", digest)
     monkeypatch.setattr(main.instagram, "Instagram", Insta)
@@ -247,6 +250,56 @@ def test_an_outage_means_no_match_post_and_no_claude(bot):
     assert bot.digests == 0 and not bot.posted
     bot.down = False
     assert bot.run(evening(22, day=27)) == 1 and "Newcastle 2-1 Man City" in bot.posted[0]  # the next post catches up
+
+
+def test_an_outage_late_at_night_is_tried_again(bot):
+    from bot import ready
+    bot.down = True
+    assert bot.run(evening(23)) == 0
+    bot.down = False
+    assert bot.run(evening(3, 9, day=27)) == 1 and bot.saved()["scheduled"]
+    bot.matches = False
+    bot.run(evening(23, day=28))
+    assert bot.saved("2026-12-28")["images"] == []  # a day without football is still recorded, so it's only checked once
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_a_table_that_lags_is_never_shown(bot, scheduled):
+    from test_reel import season, table
+    played = {"id": 1, "utcDate": "2026-12-26T20:00:00Z", "status": "FINISHED", "homeTeam": {"name": "Newcastle"},
+              "awayTeam": {"name": "Man City"}, "score": {"fullTime": {"home": 2, "away": 1}}}
+    earlier = season()[:20]
+    bot.season = earlier + [played]
+    rows = {"behind": table(earlier), "right": table(bot.season)}
+    for group in rows.values():
+        for place, row in enumerate(group[0]["table"], 1):
+            row["position"] = place
+
+    def categories(day="2026-12-26"):
+        return [story["category"] for story in bot.saved(day)["stories"]]
+    bot.standings = rows["behind"]
+    if scheduled:
+        assert bot.run(evening(22)) == 0  # a later run could do better
+        bot.standings = rows["right"]
+        assert bot.run(evening(22, 53)) == 1 and categories() == ["Results", "Table"]
+    else:
+        bot.run(evening(22), scheduled=False, publish=False)
+        assert categories() == ["Results"]
+        assert bot.run(evening(23)) == 1 and categories() == ["Results"]  # too late to wait any longer
+
+
+def test_no_early_post_by_hand(bot):
+    bot.status = "TIMED"
+    bot.more = [match(2, "2026-12-27T15:00:00Z", "TIMED")]  # tomorrow's fixtures are ready to post
+    with pytest.raises(SystemExit, match="1 of today's matches not finished"):
+        bot.run(evening(12), scheduled=False)
+    bot.status = "FINISHED"
+    assert not bot.posted and bot.run(evening(22)) == 1  # the evening's post is unaffected
+    assert "Newcastle 2-1 Man City" in bot.posted[0]
+
+
+def test_posting_by_hand_after_the_last_match(bot):
+    assert bot.run(evening(22), scheduled=False) == 1
 
 
 def test_news_goes_out_on_a_matchday_as_well(bot, tmp_path):
@@ -317,6 +370,16 @@ def test_an_injured_player_is_followed_until_the_return_is_posted(bot, tmp_path)
     assert "Chris Wood" in out(24) and out(25) == ["Reece James", "Bukayo Saka"]
     post(26, Story(headline="Saka returns for Arsenal", category="Injury", source_ids=[1, 2], player="Bukayo Saka", returning=True))
     assert out(27) == ["Reece James"]
+
+
+def test_an_injured_player_is_saved_with_the_right_club(bot, tmp_path):
+    from bot.__main__ import injured
+    from bot.news import Item
+    from bot.write import Story
+    bot.news = [Item(1, "A", "x", "", "http://a", "")], [Story(
+        headline="Saka to miss Chelsea trip with knee injury", category="Injury", source_ids=[1], player="Bukayo Saka", club="Arsenal")], []
+    bot.run(evening(17, 7), news=True)
+    assert injured(tmp_path, evening(17, day=27).date()) == [{"name": "Bukayo Saka", "club": "Arsenal"}]
 
 
 def test_older_news_is_kept_only_for_injured_players(monkeypatch):

@@ -9,7 +9,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import artwork, cards, clubs, config, data, instagram, news, tv, write
-from .ready import COUNTS, INJURED, NEWS, TALK, today
+from .ready import COUNTS, INJURED, NEWS, TALK, fetch, today, unfinished
 
 
 def past_day(text):
@@ -91,7 +91,7 @@ def injured(posts, today):
             if story["category"] == "Injury" and story.get("player"):
                 out.pop(story["player"], None)
                 if not story["returning"]:
-                    out[story["player"]] = next(iter(clubs.mentioned(story["headline"])), "")
+                    out[story["player"]] = story.get("club") or next(iter(clubs.mentioned(story["headline"])), "")
         # Seen playing, but not posted: a few more days gives a second publisher time to report it
         if post["scheduled"] and (today - day).days >= 3:
             for name in post.get("back", []):
@@ -147,7 +147,7 @@ def build(args):
             found = news.collect(used, watched=facts["injured_players"])
             items, stories, back = write.todays_digest(found, now, known=facts)
         else:
-            items, stories = [], data.collect(used, now, wait=args.scheduled and now.hour < config.LAST_CALL)
+            items, stories = [], data.collect(used, now, args.scheduled)
     keys = {i.id: i.key for i in items}
     if args.news:
         questions = [s for s in stories if s.category == write.TALKING]
@@ -182,6 +182,18 @@ def save(args, now, folder, stories, keys, kind, extra=None):
     file.write_text(json.dumps(record, indent=2, ensure_ascii=False))
 
 
+def too_early(now):
+    """Why a match post shouldn't go out by hand yet, or None. The day's post goes out once, so an early one would leave
+    out the results still to come."""
+    if now.hour >= config.LAST_CALL:
+        return None
+    try:
+        left = len(unfinished(fetch(now, os.environ["FOOTBALL_DATA_TOKEN"]), now))
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        return f"couldn't check whether today's matches have finished ({type(err).__name__})"
+    return f"{left} of today's matches not finished" if left else None
+
+
 def publish(args):
     """Posts one carousel. The talking point waits for the run after the news, so that they don't go out together."""
     for folder in folders_for(args, args.date or today()):
@@ -196,6 +208,10 @@ def publish(args):
             break
     else:
         return
+    if not (args.scheduled or args.news or args.date):
+        reason = too_early(today())
+        if reason:
+            sys.exit(f"Not published: {reason}. Try again after the last match")
     base = args.image_base.rstrip("/")
     urls = [f"{base}/{name}" if "/" in name else f"{base}/{Path(args.out).name}/{folder.relative_to(args.out)}/{name}"
             for name in post["images"]]
