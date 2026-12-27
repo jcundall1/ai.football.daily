@@ -1,0 +1,36 @@
+{
+  "caption": "Premier League news, 27 December 2026\nSone Aluko takes interim charge of Ipswich after Gary O'Neil's exit\nFirst-team coach Aluko is a former Ipswich forward; O'Neil previously managed Wolves\n\nNews written with AI.\n\n#PremierLeague #ITFC",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:1df3b17132603444",
+    "news:c3ed7e3e88570fee",
+    "news:cabd5acf3af62d4e",
+    "news:fcb03b35f9381741"
+  ],
+  "back": [],
+  "scheduled": false,
+  "media_id": null,
+  "stories": [
+    {
+      "headline": "Sone Aluko takes interim charge of Ipswich after Gary O'Neil's exit",
+      "category": "Manager",
+      "source_ids": [
+        15,
+        33,
+        45,
+        70
+      ],
+      "details": [
+        "First-team coach Aluko is a former Ipswich forward; O'Neil previously managed Wolves"
+      ],
+      "player": null,
+      "club": "Ipswich",
+      "returning": false
+    }
+  ],
+  "ai": true
+}
