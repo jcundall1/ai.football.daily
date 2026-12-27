@@ -216,7 +216,30 @@ def news_cover(stories, date_label):
     return image
 
 
+def detail_slide(story):
+    """The headline with its supporting facts underneath, straight onto the pitch."""
+    image, draw = base(story.category)
+    for size in range(110, 58, -4):
+        face, lines = fit(draw, story.headline, "Black", size, 40, 6)
+        small = font("Medium", round(size * 0.52))
+        facts = [wrap(draw, text, small) for text in story.details]
+        gap, step = round(small.size * 0.75), round(small.size * 1.25)
+        top = 60 + len(lines) * round(face.size * 1.04) + 45
+        if top + 45 + sum(len(f) * step + gap for f in facts) - gap <= FLOOR - 20:
+            break
+    else:
+        raise ValueError(f"too much detail for the slide: {story.headline}")
+    paragraph(draw, 60, face, lines, config.WHITE, 1.04)
+    draw.rectangle((MARGIN, top, MARGIN + 120, top + 8), fill=config.WHITE)
+    y = top + 45
+    for fact in facts:
+        y = paragraph(draw, y, small, fact, config.WHITE, 1.25) + gap
+    return image
+
+
 def story_slide(story):
+    if story.details:
+        return detail_slide(story)
     image, draw = base(story.category)
     face, lines = fit(draw, story.headline, "Black", 150, 60, 8)
     paragraph(draw, 60, face, lines, config.WHITE, 1.04)
@@ -242,8 +265,8 @@ def render(stories, date_label, folder):
     elif stories[0].category == "Talking point":
         slides = [talking_slide(stories[0], date_label)]
     else:
-        # The cover already gives the first story in full
-        slides = [news_cover(stories, date_label)] + [story_slide(s) for s in stories[1:]]
+        # Without any details, the cover already gives the first story in full
+        slides = [news_cover(stories, date_label)] + [story_slide(s) for n, s in enumerate(stories) if n or s.details]
     names = []
     for number, slide in enumerate(slides):
         names.append(f"{number:02}.jpg")

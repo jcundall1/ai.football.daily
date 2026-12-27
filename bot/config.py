@@ -18,6 +18,8 @@ FEEDS = {
 HOURS_BACK = 26  # slightly over a day, so late runs leave no gap
 HOURS_WATCHED = 74  # longer for injured players, as publishers may report a return on different days
 MAX_STORIES = 5
+MAX_SEARCHES = 3  # most web searches in one go, to find out who people in the news are. Each costs about a cent, plus reading
+MAX_DETAILS = 3  # supporting facts for each news story
 
 MIN_PUBLISHERS = 2  # every fact must be reported by at least this many different publishers
 

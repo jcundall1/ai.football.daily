@@ -19,15 +19,19 @@
   ],
   "stories": [
     {
-      "headline": "Sone Aluko in interim charge of Ipswich after O'Neil exit",
+      "headline": "First-team coach Sone Aluko takes interim charge of Ipswich",
       "category": "Manager",
       "source_ids": [
         1,
         2
+      ],
+      "details": [
+        "He replaces manager Gary O'Neil, who left the club on Sunday 20 December.",
+        "The draw with Brentford was his first match in charge."
       ]
     },
     {
-      "headline": "Should Liverpool's Joe Gomez have been made to leave the pitch after a foul?",
+      "headline": "Was it right to make Liverpool defender Joe Gomez leave the pitch at Hull?",
       "category": "Talking point",
       "source_ids": [
         1,

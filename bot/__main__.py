@@ -32,7 +32,8 @@ def make_caption(stories, date_label):
         lines = [f"Premier League talking point, {date_label}", stories[0].headline, "", "Tell us in the comments.", "", "Question written with AI."]
         featured = clubs.mentioned(stories[0].headline)
     else:
-        lines = [f"Premier League news, {date_label}", *(s.headline for s in stories), "", "Headlines written with AI."]
+        lines = [f"Premier League news, {date_label}", *(line for s in stories for line in ([s.headline, *s.details, ""] if s.details else [s.headline]))]
+        lines += ([""] if lines[-1] else []) + ["News written with AI."]
         featured = clubs.mentioned(" ".join(s.headline for s in stories))
     tags = config.HASHTAGS + [clubs.TAGS[name] for name in dict.fromkeys(featured) if name in clubs.TAGS]
     return "\n".join(lines + ["", " ".join(tags[:config.MAX_HASHTAGS])])
@@ -98,6 +99,19 @@ def injured(posts, today):
     return [{"name": name, "club": club} for name, club in out.items()]
 
 
+def top_scorers(posts, today, lead=3):
+    """{club: its top scorer}, only when every match is counted, the count is recent and nobody is close behind, as the
+    totals can miss the latest few matches."""
+    file = posts / COUNTS
+    saved = json.loads(file.read_text()) if file.exists() else {}
+    if not saved.get("complete") or (today - date.fromisoformat(saved["date"])).days > 10:
+        return {}
+    by_club = {}
+    for name, club, goals, *_ in sorted(saved["players"].values(), key=lambda p: -p[2]):
+        by_club.setdefault(club, []).append((name, goals))
+    return {club: best[0][0] for club, best in by_club.items() if best[0][1] - (best[1][1] if best[1:] else 0) >= lead}
+
+
 def known(posts, today, each=5):
     """What helps Claude avoid repeats and judge injuries: earlier headlines, and each club's top players this season."""
     earlier = [post["stories"] for post in published(posts, news_posts=True)]
@@ -108,7 +122,8 @@ def known(posts, today, each=5):
         if len(clubs_players.setdefault(club, [])) < each:
             clubs_players[club].append(name)
     return {"recent_headlines": [s["headline"] for stories in earlier[-14:] for s in stories],
-            "injured_players": injured(posts, today), "injuries_already_posted": injuries[-50:], "leading_players": clubs_players}
+            "injured_players": injured(posts, today), "injuries_already_posted": injuries[-50:], "leading_players": clubs_players,
+            "top_scorers": top_scorers(posts, today)}
 
 
 def build(args):

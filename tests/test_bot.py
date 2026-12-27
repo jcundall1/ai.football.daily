@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from bot import cards, instagram, news, write
-from bot.__main__ import known, make_caption
+from bot.__main__ import known, make_caption, top_scorers
 
 
 @pytest.fixture
@@ -97,7 +97,7 @@ def test_story_checks(changes, reason):
 
 def test_what_claude_is_told_about_injuries(tmp_path):
     today = date(2027, 1, 10)
-    assert known(tmp_path, today) == {"recent_headlines": [], "injured_players": [], "injuries_already_posted": [], "leading_players": {}}
+    assert known(tmp_path, today) == {"recent_headlines": [], "injured_players": [], "injuries_already_posted": [], "leading_players": {}, "top_scorers": {}}
     for day, media_id in (("2027-01-08", "9"), ("2027-01-09", None)):
         (tmp_path / day / "news").mkdir(parents=True)
         (tmp_path / day / "news" / "post.json").write_text(json.dumps({"media_id": media_id, "scheduled": True, "stories": [
@@ -107,7 +107,16 @@ def test_what_claude_is_told_about_injuries(tmp_path):
     assert known(tmp_path, today) == {"recent_headlines": ["Injury 2027-01-08", "Signed"],  # the other post never went out
                                "injured_players": [{"name": "P7", "club": ""}],
                                "injuries_already_posted": ["Injury 2027-01-08"],
-                               "leading_players": {"Arsenal": ["P7", "P6", "P5", "P4", "P3"]}}
+                               "leading_players": {"Arsenal": ["P7", "P6", "P5", "P4", "P3"]}, "top_scorers": {}}
+
+
+def test_top_scorers_are_only_named_when_certain(tmp_path):
+    def named(complete=True, day="2026-12-29"):
+        rows = [["Haaland", "Man City", 15, 1, 0], ["Cherki", "Man City", 6, 9, 0], ["Saka", "Arsenal", 6, 0, 0], ["Havertz", "Arsenal", 5, 0, 0]]
+        (tmp_path / "player-totals.json").write_text(json.dumps({"complete": complete, "date": day, "players": dict(enumerate(rows))}))
+        return top_scorers(tmp_path, date(2027, 1, 2))
+    assert named() == {"Man City": "Haaland"}  # Arsenal's is too close to call
+    assert named(complete=False) == named(day="2026-12-20") == {}
 
 
 def test_only_the_return_of_an_injured_player_is_news(server):
@@ -118,7 +127,7 @@ def test_only_the_return_of_an_injured_player_is_news(server):
     items = [item(text="Ollie Sesko is in the team."), item(2, text="Sesko starts for Villa.", source="Sky Sports")]
     known = {"injured_players": [{"name": "Ollie Šeško", "club": "Aston Villa"}, {"name": "Chris Wood", "club": "Nott'm Forest"}]}
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
-    stories, back = write.write_draft(items, client, known)
+    stories, back, _ = write.write_draft(items, client, known)
     assert [(s.player, s.returning) for s in stories] == [("Ollie Šeško", True), ("New Man", False)]
     assert back == ["Ollie Šeško"]  # nothing in the news mentions the others
 
@@ -246,7 +255,7 @@ def test_filter_keeps_only_stories_two_publishers_cover():
 
 def test_shorten_keeps_whole_sentences():
     assert news.shorten("A short one.") == "A short one."
-    assert news.shorten("Villa won at Chelsea. " * 40).endswith("Chelsea.")
+    assert news.shorten("Villa won at Chelsea. " * 60).endswith("Chelsea.")
 
 
 @pytest.fixture
@@ -276,6 +285,108 @@ def test_only_the_best_talking_point_is_kept_after_the_news(server):
     server.respond = lambda *a: claude_reply({"verdicts": [{"story": n, "ok": n != 0, "reason": ""} for n in range(4)]})
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
     assert write.review(found, list(two().values()), client) == [found[3], found[1]]
+
+
+def test_details_are_checked_one_by_one(server):
+    details = ["He joined on Monday.", "He might play on Sunday.", "He cost 9 million pounds.", "He signed yesterday.", "He is a defender.", "x" * 120]
+    drafted = [story(details=details), story(headline="Who should start for Villa?", category="Talking point", details=["He is new."])]
+    replies = iter([{"stories": [s.model_dump() for s in drafted], "back": []},
+                    {"verdicts": [{"story": 0, "ok": True, "reason": "", "bad_details": [1]}, {"story": 1, "ok": True, "reason": ""}]}])
+    server.respond = lambda *a: claude_reply(next(replies))
+    client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    items = list(two().values())
+    passed, *_ = write.write_draft(items, client)
+    assert [s.details for s in passed] == [["He joined on Monday.", "He is a defender."], []]
+    assert [s.details for s in write.review(passed, items, client)] == [["He joined on Monday."], []]
+
+
+def searched(answer, *urls, stop="end_turn"):
+    status, reply = claude_reply(answer)
+    reply["content"] = [
+        {"type": "text", "text": "I'll look them up."},
+        {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "x"}},
+        {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [
+            {"type": "web_search_result", "url": u, "title": "t", "encrypted_content": "e", "page_age": None} for u in urls]},
+    ] + (reply["content"] if stop == "end_turn" else [])
+    return status, {**reply, "stop_reason": stop}
+
+
+BBC, SKY = "https://www.bbc.co.uk/sport/1", "https://www.skysports.com/2"
+
+
+@pytest.mark.parametrize("urls, listed, headline, worked", [
+    ([BBC, SKY], [BBC, SKY], "Former Leeds winger Ali Smith joins Villa", True),
+    ([BBC, "https://news.bbc.co.uk/3"], [BBC, "https://news.bbc.co.uk/3"], "Former Leeds winger Ali Smith joins Villa", False),  # one publisher
+    ([BBC, SKY], [BBC], "Former Leeds winger Ali Smith joins Villa", False),  # an address the search never returned
+    ([BBC, SKY], [BBC, SKY], "Former Leeds winger Ali Smith, 27, joins Villa", False),  # a number the news doesn't give
+])
+def test_descriptions_need_two_websites(server, urls, listed, headline, worked):
+    server.respond = lambda *a: searched({"stories": [{"story": 1, "headline": headline, "details": ["He is new."],
+                                                       "facts": [{"text": "Ali Smith used to play for Leeds", "urls": urls}]}]}, *listed)
+    client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    before = [story(), story(headline="Ali Smith joins Villa", category="Transfer")]
+    after, facts = write.introduce(before, ["Ali Smith"], list(two().values()), client, EVENING)
+    assert after[0] == before[0] and after[1].headline == (headline if worked else "Ali Smith joins Villa")
+    assert facts == [[], ["Ali Smith used to play for Leeds"] if worked else []]
+    sent = json.loads(server.calls[0][3])
+    assert sent["tools"][0]["max_uses"] == 3 and [s["story"] for s in json.loads(sent["messages"][0]["content"])["stories"]] == [1]
+
+
+def test_web_search_only_runs_when_needed_and_may_fail(server):
+    client, items = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0), list(two().values())
+    before = [story(headline="Ali Smith joins Villa", category="Transfer")]
+    assert write.introduce(before, [], items, client, EVENING) == write.introduce(before, ["Someone Else"], items, client, EVENING) == (before, [[]])
+    assert not server.calls
+    server.respond = lambda *a: (400, {"type": "error", "error": {"type": "invalid_request_error", "message": "web search is not enabled"}})
+    assert write.introduce(before, ["Ali Smith"], items, client, EVENING) == (before, [[]])
+
+
+def test_a_paused_search_carries_on(server):
+    answer = {"stories": [{"story": 0, "headline": "Winger Ali Smith joins Villa", "details": [], "facts": [{"text": "Ali Smith is a winger", "urls": [BBC, SKY]}]}]}
+    replies = iter([searched({}, BBC, stop="pause_turn"), searched(answer, SKY)])
+    server.respond = lambda *a: next(replies)
+    client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    after, _ = write.introduce([story(headline="Ali Smith joins Villa", category="Transfer")], ["Ali Smith"], list(two().values()), client, EVENING)
+    assert after[0].headline == "Winger Ali Smith joins Villa"
+    assert [m["role"] for m in json.loads(server.calls[1][3])["messages"]] == ["user", "assistant"]
+
+
+def test_a_search_is_not_repeated_when_the_check_fails(claude, tmp_path):
+    normal, searches = claude.respond, []
+
+    def respond(method, path, form, raw):
+        if "You add a few words" in raw:
+            searches.append(raw)
+            return searched({"stories": [{"story": 0, "headline": "Champions Villa beat Chelsea 2-0", "details": [], "facts": [{"text": "Villa are champions", "urls": [BBC, SKY]}]}]}, BBC, SKY)
+        status, reply = normal(method, path, form, raw)
+        if "last check before" not in raw:
+            reply = claude_reply({"stories": [story().model_dump()], "back": [], "unexplained": ["Aston Villa"]})[1]
+        else:
+            claude.checked = json.loads(json.loads(raw)["messages"][0]["content"])
+        return status, reply
+    claude.respond, claude.down, items = respond, True, list(two().values())
+    with pytest.raises(anthropic.BadRequestError):
+        write.todays_digest(items, EVENING, tmp_path, claude.client)
+    claude.down = False
+    assert write.todays_digest(items, EVENING, tmp_path, claude.client)[1][0].headline == "Champions Villa beat Chelsea 2-0"
+    assert len(searches) == 1 and claude.checked["stories"][0]["background"] == ["Villa are champions"]
+
+
+def test_the_fullest_news_post_fits(tmp_path):
+    from bot.__main__ import make_caption
+    full = story(headline="Wolverhampton Wanderers goalkeeper signs new contract until 2031 season-end", details=["Nottingham Forest confirmed the agreement with the experienced international goalkeeper on Wednesday evening"] * 3)
+    assert len(full.headline) == 75 and all(100 < len(d) <= 110 for d in full.details)
+    assert len(cards.render([full] * 5, "30 September 2026", tmp_path)) == 7  # cover, five stories, follow
+    assert len(make_caption([full] * 5, "30 September 2026")) <= 2200  # Instagram's limit
+    assert len(cards.render([story()], "x", tmp_path)) == 2  # no details, so the cover says it all
+
+
+def test_old_stories_are_kept_when_claude_cannot_be_called_again(claude, tmp_path, monkeypatch):
+    items = list(two().values())
+    monkeypatch.setattr(write.config, "CLAUDE_ATTEMPTS", 1)
+    first = write.todays_digest(items, EVENING, tmp_path, claude.client)
+    monkeypatch.setattr(write, "CHECKER", write.CHECKER + " ")
+    assert write.todays_digest(items, EVENING, tmp_path, claude.client) == first and claude.paid == ["write", "check"]
 
 
 def test_new_instructions_replace_saved_stories(claude, tmp_path, monkeypatch):

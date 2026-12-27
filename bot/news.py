@@ -127,7 +127,7 @@ def shared(items, needed=6, watched=()):
     return [i for i in items if i.id in keep or watching(i, watched)]
 
 
-def shorten(text, limit=500):
+def shorten(text, limit=900):
     """Whole sentences up to about `limit` characters."""
     if len(text) <= limit:
         return text
