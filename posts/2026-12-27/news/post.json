@@ -1,35 +1,41 @@
 {
-  "caption": "Premier League news, 27 December 2026\nSone Aluko takes interim charge of Ipswich after Gary O'Neil's exit\nFirst-team coach Aluko is a former Ipswich forward; O'Neil previously managed Wolves\n\nNews written with AI.\n\n#PremierLeague #ITFC",
+  "caption": "Premier League news, 27 December 2026\nChelsea striker João Pedro returns after two months out injured\nHe started Sunday's Premier League match at Coventry.\nHe had to go off later in the game after picking up a fresh problem.\n\nNews written with AI.\n\n#PremierLeague #ChelseaFC",
   "images": [
     "00.jpg",
     "01.jpg",
     "assets/follow.jpg"
   ],
   "links": [
-    "news:1df3b17132603444",
-    "news:c3ed7e3e88570fee",
-    "news:cabd5acf3af62d4e",
-    "news:fcb03b35f9381741"
+    "news:10853424ca26bc93",
+    "news:133c022e3bd750fc",
+    "news:190d4b2ea1a4a959",
+    "news:744115f55827141b",
+    "news:797604f189541611",
+    "news:b9fa3c4d4d43ff66"
   ],
   "back": [],
   "scheduled": false,
   "media_id": null,
   "stories": [
     {
-      "headline": "Sone Aluko takes interim charge of Ipswich after Gary O'Neil's exit",
-      "category": "Manager",
+      "headline": "Chelsea striker João Pedro returns after two months out injured",
+      "category": "Injury",
       "source_ids": [
-        15,
-        33,
-        45,
-        70
+        5,
+        31,
+        35,
+        52,
+        54,
+        55
       ],
       "details": [
-        "First-team coach Aluko is a former Ipswich forward; O'Neil previously managed Wolves"
+        "He started Sunday's Premier League match at Coventry.",
+        "He had to go off later in the game after picking up a fresh problem."
       ],
-      "player": null,
-      "club": "Ipswich",
-      "returning": false
+      "happened": "2026-12-27",
+      "player": "João Pedro",
+      "club": "Chelsea",
+      "returning": true
     }
   ],
   "ai": true
