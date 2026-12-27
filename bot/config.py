@@ -17,6 +17,8 @@ FEEDS = {
 }
 HOURS_BACK = 26  # slightly over a day, so late runs leave no gap
 HOURS_WATCHED = 74  # longer for injured players, as publishers may report a return on different days
+DAYS_BACK = 2  # the oldest an event can be and still count as news, since new articles often mention old ones
+DAYS_BACK_RETURN = 4  # the same for an injured player's return, to match HOURS_WATCHED
 MAX_STORIES = 5
 MAX_SEARCHES = 3  # most web searches in one go, to find out who people in the news are. Each costs about a cent, plus reading
 MAX_DETAILS = 3  # supporting facts for each news story

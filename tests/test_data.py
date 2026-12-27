@@ -22,6 +22,7 @@ STANDINGS = [{"type": "TOTAL", "table": [
 def test_results_table_and_fixtures():
     matches = [match(1, "2026-12-26T15:00:00Z"), match(2, "2026-12-25T20:00:00Z", home=0, away=0),
                match(3, "2026-12-24T20:00:00Z"),  # too old
+               match(8, "2026-12-27T12:00:00Z"),  # later, as when testing an earlier date
                match(4, "2026-12-26T17:30:00Z", "IN_PLAY"), match(5, "2026-12-27T14:00:00Z", "TIMED"),
                match(6, "2026-12-27T15:00:00Z", "POSTPONED"), match(7, "2026-12-28T15:00:00Z", "TIMED")]
     results, table, fixtures = data.make_boards(matches, STANDINGS, set(), NOW)

@@ -75,7 +75,7 @@ def make_boards(matches, standings, used, now):
     # Yesterday's results are included unless already posted, in case a match ended after the last run
     results = [m for m in matches if m["status"] == "FINISHED" and f"match:{m['id']}" not in used
                and None not in (m["score"]["fullTime"]["home"], m["score"]["fullTime"]["away"])
-               and local(m).date() >= now.date() - timedelta(days=1)]
+               and now.date() - timedelta(days=1) <= local(m).date() <= now.date()]  # later ones exist when testing an earlier date
     if results:
         days = list(dict.fromkeys(day(local(m)) for m in results))
         boards.append(Board("Results", "Latest results", " and ".join(days), [

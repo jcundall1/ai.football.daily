@@ -47,7 +47,7 @@ def item(id=1, title="Ten-man Villa win 2-0 at Chelsea", text="Alysson scored tw
 
 
 def story(**changes):
-    return write.Story(**{"headline": "Ten-man Villa win at Chelsea", "category": "Record", "source_ids": [1, 2], **changes})
+    return write.Story(**{"headline": "Ten-man Villa win at Chelsea", "category": "Record", "source_ids": [1, 2], "happened": "2026-12-24", **changes})
 
 
 def two(text="Alysson scored twice on Monday.", other="Chelsea lost 2-0 to 10-man Villa."):
@@ -135,7 +135,7 @@ def test_only_the_return_of_an_injured_player_is_news(server):
     items = [item(text="Ollie Sesko is in the team."), item(2, text="Sesko starts for Villa.", source="Sky Sports")]
     known = {"injured_players": [{"name": "Ollie Šeško", "club": "Aston Villa"}, {"name": "Chris Wood", "club": "Nott'm Forest"}]}
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
-    stories, back, _ = write.write_draft(items, client, known)
+    stories, back, _ = write.write_draft(items, client, EVENING, known)
     assert [(s.player, s.returning) for s in stories] == [("Ollie Šeško", True), ("New Man", False)]
     assert back == ["Ollie Šeško"]  # nothing in the news mentions the others
 
@@ -159,6 +159,29 @@ def test_injured_players_keep_one_name(player, club, expected):
     known = {"injured_players": [{"name": "Palmer", "club": "Chelsea"}, {"name": "Benjamin \u0160e\u0161ko", "club": "Man United"}],
              "leading_players": {"Arsenal": ["Bukayo Saka"], "Newcastle": ["Alex Murphy", "Josh Murphy"]}}
     assert write.listed_name(player, club, known) == expected
+
+
+@pytest.mark.parametrize("changes, reason", [
+    ({"happened": "2026-12-22"}, None), ({"happened": "2026-12-21"}, "old news"), ({"happened": "2026-12-25"}, "yet"),
+    ({"happened": None}, "when"), ({"happened": "last Sunday"}, "when"),
+    ({"happened": "2026-12-20", "returning": True}, None), ({"happened": "2026-12-19", "returning": True}, "old news"),
+    ({"happened": None, "category": "Talking point"}, None)])
+def test_news_must_be_new(changes, reason):
+    found = write.problem_with_age(story(**changes), EVENING.date())
+    assert found is None if reason is None else reason in found
+
+
+def test_old_news_is_dropped_and_claude_knows_the_date(server):
+    drafted = [story(happened="2026-12-20"), story()]
+    server.respond = lambda *a: claude_reply({"stories": [s.model_dump() for s in drafted], "back": []})
+    client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
+    assert write.write_draft(list(two().values()), client, EVENING)[0] == drafted[1:]
+    server.respond = lambda *a: claude_reply({"verdicts": []})
+    write.review(drafted[1:], list(two().values()), client, EVENING)
+    for call in server.calls:
+        sent = json.loads(call[3])
+        assert json.loads(sent["messages"][0]["content"])["date"] == "Thursday 2026-12-24"
+        assert "more than 2 days ago" in " ".join(sent["system"].split()) and "{" not in sent["system"]
 
 
 def test_a_player_listed_by_one_name_needs_the_club():
@@ -205,7 +228,7 @@ def test_digest_keeps_only_stories_that_pass_both_checks(server):
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
     items = list(two().values())
     known = {"injuries_already_posted": ["Saka injured"], "leading_players": {"Arsenal": ["Bukayo Saka"]}}
-    assert write.review(write.write_draft(items, client, known)[0], items, client, known) == [good]
+    assert write.review(write.write_draft(items, client, EVENING, known)[0], items, client, EVENING, known) == [good]
     sent = json.loads(server.calls[0][3])
     assert sent["model"] == "claude-opus-5-6" and sent["fallbacks"] == "default"
     assert sent["output_config"]["effort"] == "medium"
@@ -319,7 +342,7 @@ def test_only_the_best_talking_point_is_kept_after_the_news(server):
     found = [story(headline=f"Should Villa rest player {n}?", category="Talking point") for n in "ABC"] + [story()]
     server.respond = lambda *a: claude_reply({"verdicts": [{"story": n, "ok": n != 0, "reason": ""} for n in range(4)]})
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
-    assert write.review(found, list(two().values()), client) == [found[3], found[1]]
+    assert write.review(found, list(two().values()), client, EVENING) == [found[3], found[1]]
 
 
 def test_details_are_checked_one_by_one(server):
@@ -330,9 +353,9 @@ def test_details_are_checked_one_by_one(server):
     server.respond = lambda *a: claude_reply(next(replies))
     client = anthropic.Anthropic(api_key="test", base_url=server.url, max_retries=0)
     items = list(two().values())
-    passed, *_ = write.write_draft(items, client)
+    passed, *_ = write.write_draft(items, client, EVENING)
     assert [s.details for s in passed] == [["He joined on Monday.", "He is a defender."], []]
-    assert [s.details for s in write.review(passed, items, client)] == [["He joined on Monday."], []]
+    assert [s.details for s in write.review(passed, items, client, EVENING)] == [["He joined on Monday."], []]
 
 
 def searched(answer, *urls, stop="end_turn"):
