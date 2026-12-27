@@ -1,0 +1,96 @@
+{
+  "caption": "Premier League results, 12 December 2026\nFulham 0-2 Brentford\nIpswich 0-3 Newcastle\nLiverpool 0-0 Leeds\nMan City 3-3 Chelsea\nArsenal 4-1 Bournemouth\nBrighton 2-1 Everton\nSunderland 2-2 Nott'm Forest\nCoventry 0-6 Aston Villa\nCrystal Palace 2-1 Man United\nHull City 2-0 Spurs\n\nWho impressed you most?\n\n#PremierLeague #PUSB #AVFC #Arsenal #AFCB",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "match:560682",
+    "match:560683",
+    "match:560684",
+    "match:560685",
+    "match:560686",
+    "match:560687",
+    "match:560688",
+    "match:560689",
+    "match:560690",
+    "match:560691"
+  ],
+  "scheduled": false,
+  "media_id": null,
+  "stories": [
+    {
+      "category": "Results",
+      "headline": "Latest results",
+      "note": "Sat 12 Dec and Sun 13 Dec and Mon 14 Dec",
+      "rows": [
+        [
+          "Fulham",
+          "0-2",
+          "Brentford"
+        ],
+        [
+          "Ipswich Town",
+          "0-3",
+          "Newcastle"
+        ],
+        [
+          "Liverpool",
+          "0-0",
+          "Leeds United"
+        ],
+        [
+          "Man City",
+          "3-3",
+          "Chelsea"
+        ],
+        [
+          "Arsenal",
+          "4-1",
+          "Bournemouth"
+        ],
+        [
+          "Brighton Hove",
+          "2-1",
+          "Everton"
+        ],
+        [
+          "Sunderland",
+          "2-2",
+          "Nottingham"
+        ],
+        [
+          "Coventry City",
+          "0-6",
+          "Aston Villa"
+        ],
+        [
+          "Crystal Palace",
+          "2-1",
+          "Man United"
+        ],
+        [
+          "Hull City",
+          "2-0",
+          "Tottenham"
+        ]
+      ],
+      "ids": [
+        "match:560691",
+        "match:560686",
+        "match:560690",
+        "match:560689",
+        "match:560688",
+        "match:560685",
+        "match:560682",
+        "match:560687",
+        "match:560683",
+        "match:560684"
+      ],
+      "channels": [],
+      "positions": {}
+    }
+  ],
+  "ai": false
+}
