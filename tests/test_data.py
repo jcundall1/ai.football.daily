@@ -41,6 +41,21 @@ def test_kick_offs_use_british_summer_time():
     assert board.rows[0][1] == "15:00"
 
 
+@pytest.mark.parametrize("matches, waits", [
+    ([], True), ([match(1, "2026-12-26T15:00:00Z", "TIMED")], True),  # an incomplete reply
+    ([match(1, "2026-12-29T15:00:00Z", "TIMED")], False)])  # really no football
+def test_an_incomplete_reply_is_not_a_day_without_football(monkeypatch, matches, waits):
+    monkeypatch.setenv("FOOTBALL_DATA_TOKEN", "x")
+    monkeypatch.setattr(data.Client, "get", lambda self, path, **k: {"matches": matches, "standings": []})
+    late = NOW.replace(hour=23, minute=23)
+    assert data.collect(set(), late) == []  # by hand, nothing is recorded anyway
+    if waits:
+        with pytest.raises(data.NotYet):
+            data.collect(set(), late, scheduled=True)
+    else:
+        assert data.collect(set(), late, scheduled=True) == []
+
+
 def test_no_token_or_failure_falls_back(monkeypatch):
     monkeypatch.delenv("FOOTBALL_DATA_TOKEN", raising=False)
     assert data.collect(set(), NOW) == []
@@ -259,7 +274,6 @@ def test_an_outage_late_at_night_is_tried_again(bot):
     assert bot.run(evening(23)) == 0
     bot.down = False
     assert bot.run(evening(3, 9, day=27)) == 1 and bot.saved()["scheduled"]
-    bot.matches = False
     bot.run(evening(23, day=28))
     assert bot.saved("2026-12-28")["images"] == []  # a day without football is still recorded, so it's only checked once
 

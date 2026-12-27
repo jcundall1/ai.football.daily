@@ -130,6 +130,10 @@ def collect(used, now, scheduled=False):
         played_since = any(m["status"] == "FINISHED" and local(m).date() > now.date() for m in matches)
         standings = [] if played_since else client.get("standings")["standings"]
         boards = make_boards(matches, standings, used, now)
+        # football-data.org can briefly send matches without their results. Recording that as a day without football would
+        # stop later runs from trying again.
+        if scheduled and not boards and (left or not matches):
+            raise NotYet("nothing to show yet, but the matches look incomplete")
         problem = table_problem(client, standings) if any(b.category == "Table" for b in boards) else None
         if problem and wait:
             raise NotYet(f"the table isn't ready ({problem})")

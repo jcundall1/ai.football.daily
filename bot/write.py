@@ -91,7 +91,9 @@ quotes, previews, TV listings and features. Leave out anything not about Premier
 about private lives or criminal allegations. One or two solid stories is fine, and so is none.
 
 For each story:
-- headline: at most 70 characters, or 80 for a talking point, plain and specific, in your own words, no clickbait. It must make sense by itself.
+- headline: at most 70 characters, or 80 for a talking point, plain and specific, in your own words, no clickbait. It must make sense by itself, and must not \
+give an impression that a detail then corrects, as many people only read the headline. If an injured player returned but went off hurt again, \
+the headline must say both.
 - details: for news, up to {details} short sentences that give the story more depth, most useful first. Each one adds a \
 fact that the headline doesn't give, such as when it happened, how long it lasts, the fee, the reason, who it replaces, \
 the background or what happens next. At most 90 characters each. Look through every item about the story to find them. Every rule here applies to them \
@@ -147,6 +149,9 @@ Set ok to false if the headline names a person without saying who they are, by t
 "defender", "new signing" or "former coach" is a fact, so it needs {publishers} publishers too. The exception is \
 "top goalscorer", which is fine for a player in top_scorers unless the sources disagree. Some stories have "background": facts \
 about who a person is, each already found on {publishers} websites. They are enough to support a description of that person, but nothing else.
+
+Set ok to false if the headline alone would mislead, because the sources or its own details give a later development that changes \
+the picture, such as a returning player who was hurt again in the same match.
 
 Some stories have details, numbered from 0. Judge each one by the same standards as a headline, including the \
 {publishers} publishers for every fact, and by whether it makes sense and adds something. List the numbers of those that fail in bad_details. A \
