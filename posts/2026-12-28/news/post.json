@@ -1,0 +1,36 @@
+{
+  "caption": "Premier League news, 28 December 2026\nChelsea striker João Pedro returns from injury but is forced off hurt\n\nNews written with AI.\n\n#PremierLeague #ChelseaFC",
+  "images": [
+    "00.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:10853424ca26bc93",
+    "news:135c9b162d0c17f7",
+    "news:190d4b2ea1a4a959",
+    "news:744115f55827141b",
+    "news:797604f189541611"
+  ],
+  "back": [],
+  "scheduled": false,
+  "media_id": null,
+  "stories": [
+    {
+      "headline": "Chelsea striker João Pedro returns from injury but is forced off hurt",
+      "category": "Injury",
+      "source_ids": [
+        8,
+        24,
+        26,
+        43,
+        57
+      ],
+      "details": [],
+      "happened": "2026-12-27",
+      "player": "João Pedro",
+      "club": "Chelsea",
+      "returning": true
+    }
+  ],
+  "ai": true
+}
