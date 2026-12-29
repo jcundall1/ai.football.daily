@@ -91,7 +91,9 @@ def load(posts, matches):
     if not saved or saved["season"] != season_of(matches) or used != service:
         saved = {"source": service, "date": None, "season": season_of(matches), "complete": False, "gameweek": 0,
                  "games": [], "players": {}}
-    return {**saved, "source": service}
+    # Names are tidied again, so that a correction also reaches players who were counted before it
+    players = {key: [stats.familiar(name), *rest] for key, (name, *rest) in saved["players"].items()}
+    return {**saved, "source": service, "players": players}
 
 
 def add(players, more):

@@ -19,6 +19,7 @@ FULL_GAME = 60  # minutes a goalkeeper must play to be given the clean sheet
 # Full names that can't be shortened to the usual one by rule. Add to this if a slide shows a name nobody uses.
 KNOWN = {
     "Addji Keaninkin Marc-Israel Guéhi": "Marc Guéhi", "Alexander Chuka Iwobi": "Alex Iwobi", "Alisson Becker": "Alisson",
+    "Alysson Edward": "Alysson",
     "Andrew Henry Robertson": "Andy Robertson", "Benjamin James Chilwell": "Ben Chilwell",
     "Benjamin Sorba William Thomas": "Sorba Thomas", "Benjamin Thomas Davies": "Ben Davies",
     "Benjamin William White": "Ben White", "Chukwunonso Tristan Madueke": "Noni Madueke",
@@ -134,14 +135,15 @@ def source():
 
 def familiar(short, full=None):
     """What supporters call a player. Services often give only "R. Cherki" and the full "Mathis Rayan Cherki"."""
-    full = full or ""
+    short, full = " ".join(short.split()), " ".join((full or "").split())  # some come with double spaces
     if full in KNOWN or short in KNOWN:
         return KNOWN.get(full) or KNOWN[short]
     initial, _, surname = short.partition(" ")
     if "." not in initial or not surname or not full:
         return short
     first = next((word for word in full.split() if word[0] == initial[0]), full.split()[0])
-    return full if first == surname else f"{first} {surname}"
+    name = full if first == surname else f"{first} {surname}"
+    return KNOWN.get(name, name)
 
 
 def fits(found, game):

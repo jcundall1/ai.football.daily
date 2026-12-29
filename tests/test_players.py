@@ -473,3 +473,10 @@ def test_gameweek_slides_hold_any_number_of_names(tmp_path, count, pages):
     assert len(names) == pages and all((tmp_path / n).stat().st_size > 20000 for n in names)
     caption = gameweek.make_caption({"Most goals": rows}, "26 to 28 Dec")
     assert len(caption) < 2200 and len(caption.split("\n")[-1].split()) <= config.MAX_HASHTAGS
+
+
+def test_corrected_names_reach_saved_players(tmp_path):
+    (tmp_path / ready.COUNTS).write_text(json.dumps({"season": 1, "complete": True, "players": {
+        "1": ["Alysson Edward", "Aston Villa", 8, 0, 0], "2": ["John  McGinn", "Aston Villa", 2, 5, 0]}}))
+    saved = players.load(tmp_path, [{"season": {"id": 1}}])
+    assert saved["players"] == {"1": ["Alysson", "Aston Villa", 8, 0, 0], "2": ["John McGinn", "Aston Villa", 2, 5, 0]}

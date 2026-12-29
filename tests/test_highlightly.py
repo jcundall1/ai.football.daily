@@ -80,6 +80,8 @@ def test_figures_that_do_not_fit_are_refused(monkeypatch, boxes, events, reason)
     ("Z. Someone", "Ann Bee Someone", "Ann Someone"),
     ("B. White", "Benjamin William White", "Ben White"),
     ("Alisson Becker", None, "Alisson"),
+    ("J.  McGinn", "John  McGinn", "John McGinn"), ("John  McGinn", None, "John McGinn"),  # double spaces
+    ("A. Edward", "Alysson Edward", "Alysson"), ("A. Edward", "Alysson Edward Someone", "Alysson"), ("Alysson Edward", None, "Alysson"),
     ("Bruno Fernandes", "Bruno Miguel Borges Fernandes", "Bruno Fernandes"),
     ("B. Fernandes", None, "B. Fernandes"),
     ("Evanilson", "Francisco Evanilson de Lima Barbosa", "Evanilson"),
