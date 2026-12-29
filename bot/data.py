@@ -3,7 +3,7 @@ import os
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Dict, List, Tuple
 
 import requests
@@ -22,6 +22,15 @@ class Board:
     ids: List[str]
     channels: List[str] = field(default_factory=list)  # fixtures only: who is showing each match in the UK
     positions: Dict[str, int] = field(default_factory=dict)  # fixtures only: league places, to choose the cover
+    days: List[str] = field(default_factory=list)  # results only: the dates the matches were played, such as 2026-12-27
+
+    def played(self):
+        """When the matches were played, such as "27 December 2026" or "26 and 27 December 2026"."""
+        labels = []
+        for this, after in zip(self.days, self.days[1:] + [""]):
+            when = date.fromisoformat(this)
+            labels.append(f"{when.day}" + ("" if this[:7] == after[:7] else f" {when:%B}") + ("" if this[:4] == after[:4] else f" {when.year}"))
+        return " and ".join(labels)
 
 
 class NotYet(Exception):
@@ -80,7 +89,8 @@ def make_boards(matches, standings, used, now):
         days = list(dict.fromkeys(day(local(m)) for m in results))
         boards.append(Board("Results", "Latest results", " and ".join(days), [
             (name(m["homeTeam"]), f"{m['score']['fullTime']['home']}-{m['score']['fullTime']['away']}",
-             name(m["awayTeam"])) for m in results], [f"match:{m['id']}" for m in results]))
+             name(m["awayTeam"])) for m in results], [f"match:{m['id']}" for m in results],
+            days=list(dict.fromkeys(str(local(m).date()) for m in results))))
 
         # The table only changes when there are results
         if len(table) == 20:

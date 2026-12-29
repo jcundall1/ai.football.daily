@@ -568,6 +568,27 @@ def test_caption_names_clubs_scores_and_channels():
     assert lines[-1] == "#PremierLeague #BHAFC #ITFC #Arsenal #MUFC"
 
 
+@pytest.mark.parametrize("days, posted, line", [
+    (["2026-12-27"], "27 December 2026", "Premier League results, 27 December 2026"),
+    (["2026-12-27"], "28 December 2026", "Premier League results from Sunday 27 December 2026"),  # not the same as the 27th's
+    (["2026-12-26", "2026-12-27"], "27 December 2026", "Premier League results, 26 and 27 December 2026"),
+    (["2026-11-30", "2026-12-01"], "1 December 2026", "Premier League results, 30 November and 1 December 2026"),
+    (["2026-12-31", "2027-01-01"], "1 January 2027", "Premier League results, 31 December 2026 and 1 January 2027"),
+])
+def test_caption_says_when_the_matches_were_played(days, posted, line):
+    board = data.Board("Results", "Latest results", "", [("Coventry City", "1-3", "Chelsea")], [], days=days)
+    assert make_caption([board], posted).split("\n")[0] == line
+
+
+def test_results_from_the_day_before_are_dated_correctly(monkeypatch):
+    boards = data.make_boards([match(1, "2026-12-25T15:00:00Z")], STANDINGS, set(), NOW)
+    assert make_caption(boards, "26 December 2026").startswith("Premier League results from Friday 25 December 2026\n")
+    notes, base = [], cards.base
+    monkeypatch.setattr(cards, "base", lambda note, *more: notes.append(note) or base(note, *more))
+    cards.match_cover(boards, "26 December 2026")
+    assert notes == ["25 December 2026"]
+
+
 def test_fixtures_only_caption():
     board = data.Board("Fixtures", "Saturday's fixtures", "", [("Aston Villa", "12:30", "Leeds United")], [], ["TNT Sports"])
     caption = make_caption([board], "25 December 2026")

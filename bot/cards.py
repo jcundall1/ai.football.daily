@@ -113,7 +113,7 @@ def ranked_matches(boards):
 def match_cover(boards, date_label):
     home, middle, away = ranked_matches(boards)[0]
     sides = clubs.find(home), clubs.find(away)
-    image, draw = base(date_label)
+    image, draw = base(boards[0].played() or date_label)  # results can be from the day before
     half = FLOOR // 2
     is_result = boards[0].category == "Results"
     scores = middle.split("-") if is_result else ("", "")

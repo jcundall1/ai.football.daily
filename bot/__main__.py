@@ -45,7 +45,13 @@ def match_lines(boards, date_label):
         return clubs.find(team).name
     kinds = {b.category: b for b in boards}
     results, fixtures = kinds.get("Results"), kinds.get("Fixtures")
-    lines = [f"Premier League {'results' if results else 'fixtures'}, {date_label}"]
+    title = f"Premier League {'results' if results else 'fixtures'}, {date_label}"
+    if results and results.days:
+        # Matches left over from the day before are worded differently, or the post would look the same as that day's own
+        # post and be skipped as a repeat
+        late = len(results.days) == 1 and results.played() != date_label
+        title = f"Premier League results{f' from {date.fromisoformat(results.days[0]):%A} ' if late else ', '}{results.played()}"
+    lines = [title]
     if results:
         lines += [f"{name(home)} {score} {name(away)}" for home, score, away in results.rows]
     if fixtures:
