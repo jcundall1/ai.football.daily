@@ -1,0 +1,235 @@
+{
+  "caption": "Premier League results, 28 December 2026\nCoventry 1-3 Chelsea\nMan United 2-0 Nott'm Forest\nCrystal Palace 1-1 Arsenal\n\nTuesday's fixtures (UK times)\n19:30 Hull City v Leeds (Sky Sports)\n19:30 Spurs v Brighton (Sky Sports)\n20:15 Everton v Man City (Sky Sports)\n\nWho impressed you most?\n\n#PremierLeague #PUSB #ChelseaFC #MUFC #NFFC",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "02.jpg",
+    "03.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "match:560703",
+    "match:560704",
+    "match:560706"
+  ],
+  "scheduled": true,
+  "media_id": null,
+  "stories": [
+    {
+      "category": "Results",
+      "headline": "Latest results",
+      "note": "Sun 27 Dec",
+      "rows": [
+        [
+          "Coventry City",
+          "1-3",
+          "Chelsea"
+        ],
+        [
+          "Man United",
+          "2-0",
+          "Nottingham"
+        ],
+        [
+          "Crystal Palace",
+          "1-1",
+          "Arsenal"
+        ]
+      ],
+      "ids": [
+        "match:560706",
+        "match:560703",
+        "match:560704"
+      ],
+      "channels": [],
+      "positions": {}
+    },
+    {
+      "category": "Table",
+      "headline": "League table",
+      "note": "As of Mon 28 Dec",
+      "rows": [
+        [
+          "1",
+          "Arsenal",
+          "17",
+          "+14",
+          "38"
+        ],
+        [
+          "2",
+          "Man City",
+          "17",
+          "+12",
+          "34"
+        ],
+        [
+          "3",
+          "Brighton Hove",
+          "17",
+          "+25",
+          "33"
+        ],
+        [
+          "4",
+          "Liverpool",
+          "17",
+          "+7",
+          "30"
+        ],
+        [
+          "5",
+          "Aston Villa",
+          "17",
+          "+8",
+          "28"
+        ],
+        [
+          "6",
+          "Leeds United",
+          "17",
+          "+8",
+          "27"
+        ],
+        [
+          "7",
+          "Brentford",
+          "17",
+          "+12",
+          "26"
+        ],
+        [
+          "8",
+          "Chelsea",
+          "17",
+          "+3",
+          "26"
+        ],
+        [
+          "9",
+          "Hull City",
+          "17",
+          "+6",
+          "25"
+        ],
+        [
+          "10",
+          "Newcastle",
+          "17",
+          "+3",
+          "25"
+        ],
+        [
+          "11",
+          "Tottenham",
+          "17",
+          "+1",
+          "23"
+        ],
+        [
+          "12",
+          "Bournemouth",
+          "17",
+          "-1",
+          "23"
+        ],
+        [
+          "13",
+          "Nottingham",
+          "17",
+          "-6",
+          "18"
+        ],
+        [
+          "14",
+          "Everton",
+          "17",
+          "-7",
+          "18"
+        ],
+        [
+          "15",
+          "Sunderland",
+          "17",
+          "-9",
+          "17"
+        ],
+        [
+          "16",
+          "Coventry City",
+          "17",
+          "-19",
+          "16"
+        ],
+        [
+          "17",
+          "Man United",
+          "17",
+          "-12",
+          "14"
+        ],
+        [
+          "18",
+          "Fulham",
+          "17",
+          "-12",
+          "13"
+        ],
+        [
+          "19",
+          "Crystal Palace",
+          "17",
+          "-16",
+          "13"
+        ],
+        [
+          "20",
+          "Ipswich Town",
+          "17",
+          "-17",
+          "13"
+        ]
+      ],
+      "ids": [],
+      "channels": [],
+      "positions": {}
+    },
+    {
+      "category": "Fixtures",
+      "headline": "Tuesday's fixtures",
+      "note": "Tue 29 Dec, UK times",
+      "rows": [
+        [
+          "Hull City",
+          "19:30",
+          "Leeds United"
+        ],
+        [
+          "Tottenham",
+          "19:30",
+          "Brighton Hove"
+        ],
+        [
+          "Everton",
+          "20:15",
+          "Man City"
+        ]
+      ],
+      "ids": [],
+      "channels": [
+        "Sky Sports",
+        "Sky Sports",
+        "Sky Sports"
+      ],
+      "positions": {
+        "Man City": 2,
+        "Brighton Hove": 3,
+        "Leeds United": 6,
+        "Hull City": 9,
+        "Tottenham": 11,
+        "Everton": 14
+      }
+    }
+  ],
+  "ai": false
+}
