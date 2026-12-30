@@ -12,10 +12,17 @@ on:
         description: Post to Instagram (untick to only build the slides)
         type: boolean
         default: false
+      auto:
+        description: For the outside timer, which starts this on time. It then acts like a scheduled run. Leave unticked
+        type: boolean
+        default: false
       date:
         description: "Optional test: an earlier day's results, as YYYY-MM-DD"
         type: string
         default: ""
+
+env:
+  AUTO: ${{ github.event_name == 'schedule' || inputs.auto }}  # follow the switches, wait until it's time and post only once
 
 permissions:
   contents: write
@@ -36,7 +43,7 @@ jobs:
         # Needs no installs, so a run that is only waiting for matches to finish takes seconds
         id: ready
         run: |
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then python3 -m bot.ready >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$AUTO" = true ]; then python3 -m bot.ready >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
         env:
           AUTOPOST: ${{ vars.AUTOPOST }}
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
@@ -55,7 +62,7 @@ jobs:
           INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}
       - name: Build slides
         if: steps.ready.outputs.go == 'true'
-        run: python -m bot build --out posts ${{ github.event_name == 'schedule' && '--scheduled' || '' }} ${DATE:+--date "$DATE"}
+        run: python -m bot build --out posts ${{ env.AUTO == 'true' && '--scheduled' || '' }} ${DATE:+--date "$DATE"}
         env:
           DATE: ${{ inputs.date }}
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
@@ -71,9 +78,9 @@ jobs:
           git diff --cached --quiet || { git commit -m "Add slides for $(date -u +%F)" && git -c core.hooksPath=/dev/null pull --rebase origin "$GITHUB_REF_NAME" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Publish to Instagram
-        # Scheduled runs post only once the AUTOPOST variable is "on"
-        if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOPOST == 'on') || inputs.publish)
-        run: python -m bot publish --image-base "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SHA" ${{ github.event_name == 'schedule' && '--scheduled' || '' }} ${DATE:+--date "$DATE"}
+        # Automatic runs post only once the AUTOPOST variable is "on"
+        if: steps.ready.outputs.go == 'true' && ((env.AUTO == 'true' && vars.AUTOPOST == 'on') || inputs.publish)
+        run: python -m bot publish --image-base "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SHA" ${{ env.AUTO == 'true' && '--scheduled' || '' }} ${DATE:+--date "$DATE"}
         env:
           DATE: ${{ inputs.date }}
           SHA: ${{ steps.push.outputs.sha }}

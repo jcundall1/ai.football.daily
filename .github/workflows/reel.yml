@@ -11,10 +11,17 @@ on:
         description: Post to Instagram (untick to only build the video)
         type: boolean
         default: false
+      auto:
+        description: For the outside timer, which starts this on time. It then acts like a scheduled run. Leave unticked
+        type: boolean
+        default: false
       date:
         description: "Optional test: an earlier matchday, as YYYY-MM-DD"
         type: string
         default: ""
+
+env:
+  AUTO: ${{ github.event_name == 'schedule' || inputs.auto }}  # follow the switches, wait until it's time and post only once
 
 permissions:
   contents: write
@@ -34,7 +41,7 @@ jobs:
       - name: Is there anything to do?
         id: ready
         run: |
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then python3 -m bot.ready reel >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$AUTO" = true ]; then python3 -m bot.ready reel >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
         env:
           AUTOREEL: ${{ vars.AUTOREEL }}
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
@@ -61,8 +68,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Publish to Instagram
-        # Scheduled runs only get this far when the AUTOREEL variable is "on"
-        if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOREEL == 'on') || inputs.publish)
+        # Automatic runs only get this far when the AUTOREEL variable is "on"
+        if: steps.ready.outputs.go == 'true' && ((env.AUTO == 'true' && vars.AUTOREEL == 'on') || inputs.publish)
         run: python -m bot.reel publish
         env:
           INSTAGRAM_TOKEN: ${{ secrets.INSTAGRAM_TOKEN }}

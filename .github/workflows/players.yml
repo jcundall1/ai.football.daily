@@ -11,6 +11,13 @@ on:
         description: Post to Instagram, or save the totals so far (untick to only look)
         type: boolean
         default: false
+      auto:
+        description: For the outside timer, which starts this on time. It then acts like a scheduled run. Leave unticked
+        type: boolean
+        default: false
+
+env:
+  AUTO: ${{ github.event_name == 'schedule' || inputs.auto }}  # follow the switches, wait until it's time and post only once
 
 permissions:
   contents: write
@@ -30,7 +37,7 @@ jobs:
       - name: Is there anything to do?
         id: ready
         run: |
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then python3 -m bot.ready players >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$AUTO" = true ]; then python3 -m bot.ready players >> "$GITHUB_OUTPUT"; else echo "go=true" >> "$GITHUB_OUTPUT"; fi
         env:
           AUTOPLAYERS: ${{ vars.AUTOPLAYERS }}
           FOOTBALL_DATA_TOKEN: ${{ secrets.FOOTBALL_DATA_TOKEN }}
@@ -57,9 +64,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Put the slides online for Instagram to fetch
-        # Scheduled runs only get this far when the AUTOPLAYERS variable is "on"
+        # Automatic runs only get this far when the AUTOPLAYERS variable is "on"
         id: push
-        if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOPLAYERS == 'on') || inputs.publish)
+        if: steps.ready.outputs.go == 'true' && ((env.AUTO == 'true' && vars.AUTOPLAYERS == 'on') || inputs.publish)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -70,7 +77,7 @@ jobs:
           git diff --cached --quiet || { git commit -m "Add gameweek slides" && git -c core.hooksPath=/dev/null pull --rebase origin "$GITHUB_REF_NAME" && git -c core.hooksPath=/dev/null -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' push; }
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Publish to Instagram
-        if: steps.ready.outputs.go == 'true' && ((github.event_name == 'schedule' && vars.AUTOPLAYERS == 'on') || inputs.publish)
+        if: steps.ready.outputs.go == 'true' && ((env.AUTO == 'true' && vars.AUTOPLAYERS == 'on') || inputs.publish)
         run: python -m bot.players publish --image-base "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$SHA"
         env:
           SHA: ${{ steps.push.outputs.sha }}
