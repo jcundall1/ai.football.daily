@@ -1,0 +1,230 @@
+{
+  "caption": "Premier League results, 30 December 2026\nCoventry 1-3 Brentford\nCrystal Palace 0-2 Bournemouth\nFulham 1-2 Arsenal\nMan United 2-0 Sunderland\nNewcastle 2-2 Nott'm Forest\nAston Villa 2-5 Liverpool\nIpswich 0-4 Chelsea\n\nWho impressed you most?\n\n#PremierLeague #AVFC #LFC #ITFC #ChelseaFC",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "02.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "match:560712",
+    "match:560713",
+    "match:560714",
+    "match:560715",
+    "match:560717",
+    "match:560718",
+    "match:560721"
+  ],
+  "scheduled": false,
+  "media_id": null,
+  "stories": [
+    {
+      "category": "Results",
+      "headline": "Latest results",
+      "note": "Wed 30 Dec",
+      "rows": [
+        [
+          "Coventry City",
+          "1-3",
+          "Brentford"
+        ],
+        [
+          "Crystal Palace",
+          "0-2",
+          "Bournemouth"
+        ],
+        [
+          "Fulham",
+          "1-2",
+          "Arsenal"
+        ],
+        [
+          "Man United",
+          "2-0",
+          "Sunderland"
+        ],
+        [
+          "Newcastle",
+          "2-2",
+          "Nottingham"
+        ],
+        [
+          "Aston Villa",
+          "2-5",
+          "Liverpool"
+        ],
+        [
+          "Ipswich Town",
+          "0-4",
+          "Chelsea"
+        ]
+      ],
+      "ids": [
+        "match:560713",
+        "match:560721",
+        "match:560712",
+        "match:560717",
+        "match:560715",
+        "match:560714",
+        "match:560718"
+      ],
+      "channels": [],
+      "positions": {},
+      "days": [
+        "2026-12-30"
+      ]
+    },
+    {
+      "category": "Table",
+      "headline": "League table",
+      "note": "As of Wed 30 Dec",
+      "rows": [
+        [
+          "1",
+          "Arsenal",
+          "18",
+          "+15",
+          "41"
+        ],
+        [
+          "2",
+          "Man City",
+          "18",
+          "+12",
+          "35"
+        ],
+        [
+          "3",
+          "Brighton Hove",
+          "18",
+          "+25",
+          "34"
+        ],
+        [
+          "4",
+          "Liverpool",
+          "18",
+          "+10",
+          "33"
+        ],
+        [
+          "5",
+          "Leeds United",
+          "18",
+          "+13",
+          "30"
+        ],
+        [
+          "6",
+          "Brentford",
+          "18",
+          "+14",
+          "29"
+        ],
+        [
+          "7",
+          "Chelsea",
+          "18",
+          "+7",
+          "29"
+        ],
+        [
+          "8",
+          "Aston Villa",
+          "18",
+          "+5",
+          "28"
+        ],
+        [
+          "9",
+          "Newcastle",
+          "18",
+          "+3",
+          "26"
+        ],
+        [
+          "10",
+          "Bournemouth",
+          "18",
+          "+1",
+          "26"
+        ],
+        [
+          "11",
+          "Hull City",
+          "18",
+          "+1",
+          "25"
+        ],
+        [
+          "12",
+          "Tottenham",
+          "18",
+          "+1",
+          "24"
+        ],
+        [
+          "13",
+          "Nottingham",
+          "18",
+          "-6",
+          "19"
+        ],
+        [
+          "14",
+          "Everton",
+          "18",
+          "-7",
+          "19"
+        ],
+        [
+          "15",
+          "Man United",
+          "18",
+          "-10",
+          "17"
+        ],
+        [
+          "16",
+          "Sunderland",
+          "18",
+          "-11",
+          "17"
+        ],
+        [
+          "17",
+          "Coventry City",
+          "18",
+          "-21",
+          "16"
+        ],
+        [
+          "18",
+          "Fulham",
+          "18",
+          "-13",
+          "13"
+        ],
+        [
+          "19",
+          "Crystal Palace",
+          "18",
+          "-18",
+          "13"
+        ],
+        [
+          "20",
+          "Ipswich Town",
+          "18",
+          "-21",
+          "13"
+        ]
+      ],
+      "ids": [],
+      "channels": [],
+      "positions": {},
+      "days": []
+    }
+  ],
+  "ai": false
+}
