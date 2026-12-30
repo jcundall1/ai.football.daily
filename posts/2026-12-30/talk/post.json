@@ -1,0 +1,33 @@
+{
+  "caption": "Premier League talking point, 30 December 2026\nWas it right to send off Aston Villa defender Tyrone Mings against Liverpool?\n\nTell us in the comments.\n\nQuestion written with AI.\n\n#PremierLeague #AVFC #LFC",
+  "images": [
+    "00.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:2706eb65605cb80f",
+    "news:2d2caad2fe7a1d45",
+    "news:3b853f38d6a5640f",
+    "news:be5ba6c71303ebe0"
+  ],
+  "scheduled": true,
+  "media_id": null,
+  "stories": [
+    {
+      "headline": "Was it right to send off Aston Villa defender Tyrone Mings against Liverpool?",
+      "category": "Talking point",
+      "source_ids": [
+        23,
+        34,
+        45,
+        54
+      ],
+      "details": [],
+      "happened": "2026-12-30",
+      "player": "Tyrone Mings",
+      "club": "Aston Villa",
+      "returning": false
+    }
+  ],
+  "ai": true
+}
