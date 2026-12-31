@@ -1,0 +1,31 @@
+{
+  "caption": "Premier League talking point, 31 December 2026\nIs Arsenal boss Mikel Arteta right to leave out midfielder Myles Lewis-Skelly?\n\nTell us in the comments.\n\nQuestion written with AI.\n\n#PremierLeague #Arsenal",
+  "images": [
+    "00.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:70261cfe54eec509",
+    "news:724ee301415679e7",
+    "news:a3d93eb352662f38"
+  ],
+  "scheduled": true,
+  "media_id": null,
+  "stories": [
+    {
+      "headline": "Is Arsenal boss Mikel Arteta right to leave out midfielder Myles Lewis-Skelly?",
+      "category": "Talking point",
+      "source_ids": [
+        17,
+        47,
+        73
+      ],
+      "details": [],
+      "happened": "2026-12-30",
+      "player": "Myles Lewis-Skelly",
+      "club": "Arsenal",
+      "returning": false
+    }
+  ],
+  "ai": true
+}

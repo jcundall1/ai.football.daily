@@ -1,0 +1,48 @@
+{
+  "caption": "Premier League news, 31 December 2026\nReal Madrid agree deal to sign forward JJ Gabriel from Man Utd\nLeeds manager Daniel Farke signs new contract until 2029\n\nNews written with AI.\n\n#PremierLeague #MUFC #LUFC",
+  "images": [
+    "00.jpg",
+    "01.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:07c826900d51fc81",
+    "news:28411ac791b04e6e",
+    "news:306fc04031bd6323",
+    "news:976cee2bf8c5559e",
+    "news:cb96943a2322dc5a"
+  ],
+  "back": [],
+  "scheduled": true,
+  "media_id": null,
+  "stories": [
+    {
+      "headline": "Real Madrid agree deal to sign forward JJ Gabriel from Man Utd",
+      "category": "Transfer",
+      "source_ids": [
+        8,
+        40,
+        48
+      ],
+      "details": [],
+      "happened": "2026-12-31",
+      "player": "JJ Gabriel",
+      "club": "Man United",
+      "returning": false
+    },
+    {
+      "headline": "Leeds manager Daniel Farke signs new contract until 2029",
+      "category": "Contract",
+      "source_ids": [
+        9,
+        42
+      ],
+      "details": [],
+      "happened": "2026-12-31",
+      "player": null,
+      "club": "Leeds",
+      "returning": false
+    }
+  ],
+  "ai": true
+}
