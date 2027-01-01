@@ -1,0 +1,29 @@
+{
+  "caption": "Premier League talking point, 1 January 2027\nAre Man United right to delay contract talks for defenders Maguire and Shaw?\n\nTell us in the comments.\n\nQuestion written with AI.\n\n#PremierLeague #MUFC",
+  "images": [
+    "00.jpg",
+    "assets/follow.jpg"
+  ],
+  "links": [
+    "news:06d301d223b346b5",
+    "news:621db9b953220a65"
+  ],
+  "scheduled": true,
+  "media_id": null,
+  "stories": [
+    {
+      "headline": "Are Man United right to delay contract talks for defenders Maguire and Shaw?",
+      "category": "Talking point",
+      "source_ids": [
+        1,
+        13
+      ],
+      "details": [],
+      "happened": "2027-01-01",
+      "player": null,
+      "club": "Man United",
+      "returning": false
+    }
+  ],
+  "ai": true
+}
